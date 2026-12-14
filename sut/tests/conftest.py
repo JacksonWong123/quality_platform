@@ -38,3 +38,32 @@ async def client(app):
             await conn.execute(text("SET FOREIGN_KEY_CHECKS=1"))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://sut") as http:
         yield http
+
+
+@pytest.fixture
+def register(client):
+    async def create(email="alice@example.org", password="password"):
+        response = await client.post("/accounts", json={"email": email, "password": password})
+        assert response.status_code == 201, response.text
+        return response.json()["data"]
+
+    return create
+
+
+@pytest.fixture
+def login(client):
+    async def authenticate(email="alice@example.org", password="password"):
+        return await client.post("/auth/login", json={"email": email, "password": password})
+
+    return authenticate
+
+
+@pytest.fixture
+def account_with_token(register, login):
+    async def create(email="alice@example.org"):
+        account = await register(email=email)
+        response = await login(email=email)
+        assert response.status_code == 200, response.text
+        return account, {"Authorization": f"Bearer {response.json()['data']['access_token']}"}
+
+    return create

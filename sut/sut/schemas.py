@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
 
@@ -41,3 +41,14 @@ class AccountView(BaseModel):
     nickname: str | None
     created_at: UtcTimestamp
     updated_at: UtcTimestamp
+
+
+class Login(RequestBody):
+    email: Email
+    password: str
+
+
+class TokenView(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    account_id: int
