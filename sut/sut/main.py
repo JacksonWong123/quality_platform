@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from sut.bugs import parse_bugs
 from sut.config import Settings
 from sut.db import Base
 from sut.routers import health
@@ -29,7 +30,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.dispose()
 
     app = FastAPI(title="Shop API", lifespan=lifespan)
-    app.state.bugs = set()
+    app.state.bugs = parse_bugs(settings.bugs)
     app.state.engine = engine
     app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
     app.include_router(health.router)
