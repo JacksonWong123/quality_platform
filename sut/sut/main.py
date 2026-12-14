@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sut.bugs import parse_bugs
 from sut.config import Settings
 from sut.db import Base
+from sut.errors import install_error_handlers
 from sut.routers import health
 
 
@@ -33,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.bugs = parse_bugs(settings.bugs)
     app.state.engine = engine
     app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
+    install_error_handlers(app)
     app.include_router(health.router)
     return app
 
