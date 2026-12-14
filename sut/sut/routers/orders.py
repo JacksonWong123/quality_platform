@@ -1,6 +1,7 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from sqlalchemy import select
 
+from sut.bugs import check_quantity
 from sut.db import Session
 from sut.errors import ApiError
 from sut.models import Order
@@ -20,7 +21,10 @@ async def find_order(session: Session, id: int, account_id: int) -> Order:
 
 
 @router.post("/orders", status_code=201, response_model=DataResponse[OrderView])
-async def create_order(body: OrderCreate, account: CurrentAccount, session: Session):
+async def create_order(
+    body: OrderCreate, request: Request, account: CurrentAccount, session: Session
+):
+    check_quantity(request, body.quantity)
     order = Order(account_id=account.id, **body.model_dump())
     session.add(order)
     await session.commit()
@@ -43,8 +47,12 @@ async def get_order(id: int, account: CurrentAccount, session: Session):
 
 
 @router.patch("/orders/{id}", response_model=DataResponse[OrderView])
-async def update_order(id: int, body: OrderPatch, account: CurrentAccount, session: Session):
+async def update_order(
+    id: int, body: OrderPatch, request: Request, account: CurrentAccount, session: Session
+):
     order = await find_order(session, id, account.id)
+    if "quantity" in body.model_fields_set:
+        check_quantity(request, body.quantity)
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(order, field, value)
     await session.commit()
