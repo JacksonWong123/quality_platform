@@ -1,0 +1,49 @@
+# 账号与订单服务
+
+这是质量平台阶段 0 的待测系统。FastAPI 提供 4 个账号接口和 5 个订单接口，数据写入 MySQL 8.4 的 `shop` 库。所有命令都从仓库根目录开始。
+
+## 用 Docker 启动
+
+```sh
+docker compose up -d --wait --build mysql sut
+sut/scripts/smoke.sh
+```
+
+打开 [Swagger UI](http://127.0.0.1:8001/docs) 可以注册、登录并用返回的 token 调用受保护的接口。[OpenAPI JSON](http://127.0.0.1:8001/openapi.json) 可直接导入平台。冒烟脚本使用 Bash、curl、jq 和 Python 3。每次会注册一个独立账号，然后验证订单的创建、查询、修改、删除和账号删除后的 token 失效。
+
+默认端口是 MySQL 的 3306 和 HTTP 的 8001，均绑定本机回环地址。要调整配置，可以将根目录的 `.env.example` 复制为 `.env` 再修改。若设置了其他 HTTP 端口，用 `SUT_PORT=端口 sut/scripts/smoke.sh` 运行脚本。已有服务地址也可以通过 `SUT_BASE_URL` 指定。
+
+## 验证缺陷开关
+
+`SUT_BUGS` 接受逗号分隔的开关名，允许两侧空白，默认全部关闭。未知名称会阻止服务启动。阶段 0 提供 `reject_99`，开启时，创建和修改订单提交整数 99 都返回 400 和 `invalid_quantity`。OpenAPI 仍声明数量范围为 1 到 99。隐藏接口 `GET /healthz` 返回生效的开关列表。
+
+```sh
+SUT_BUGS=reject_99 docker compose up -d --wait --force-recreate --no-deps sut
+sut/scripts/smoke.sh reject_99
+
+SUT_BUGS= docker compose up -d --wait --force-recreate --no-deps sut
+```
+
+## 用 uv 开发和测试
+
+本地开发需要 Python 3.12 和 uv。可先只启动数据库，在宿主机上运行服务。
+
+```sh
+docker compose up -d --wait mysql
+cd sut
+uv sync --frozen
+uv run ruff check
+uv run ruff format --check
+uv run pytest
+uv run uvicorn sut.main:app --port 8001
+```
+
+服务默认使用 `mysql+asyncmy://qp:qp@127.0.0.1:3306/shop`。在 shell 中设置 `SUT_DATABASE_URL` 可以覆盖地址。Compose 容器内的数据库主机名是 `mysql`。无查询参数的本机和 Compose 默认连接允许 asyncmy 在首次认证时取回 MySQL 公钥。若数据库密码含 URL 保留字符，请在连接 URL 中使用百分号编码。
+
+pytest 默认连接 `mysql+asyncmy://qp:qp@127.0.0.1:3306/shop_test`。端口或账号有变化时，在 shell 中设置 `SUT_TEST_DATABASE_URL`。测试会重建服务的三张表，并在每个接口测试前清空表数据。请使用专属测试库，其名称必须以 `_test` 结尾。
+
+## 数据卷和初始化
+
+MySQL 在空数据卷上首次启动时创建 `shop`、`shop_test`、`qp`、`qp_test` 和 `qp_eval` 五个库，并给 `qp` 用户授权。后续启动会复用命名卷 `mysql-data`，初始化 SQL 和环境变量中的初始密码只在首次建库时生效。
+
+`docker compose down` 会停止服务并保留数据。需要从零初始化时，`docker compose down -v` 会删除该 Compose 项目的数据卷，包括上述五个库里的全部数据。再次启动后，SUT 会在 lifespan 中创建账号、token 和订单表。

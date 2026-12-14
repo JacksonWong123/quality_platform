@@ -1,0 +1,52 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  sut-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.7"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: sut/uv.lock
+
+      - name: Start MySQL
+        run: docker compose up -d --wait mysql
+
+      - name: Check and test the shop service
+        working-directory: sut
+        env:
+          SUT_TEST_DATABASE_URL: mysql+asyncmy://qp:qp@127.0.0.1:3306/shop_test
+        run: |
+          uv sync --frozen
+          uv run --frozen ruff check
+          uv run --frozen ruff format --check
+          uv run --frozen pytest
+
+      - name: Exercise the documented API
+        run: |
+          docker compose up -d --wait --build sut
+          sut/scripts/smoke.sh
+
+      - name: Exercise the quantity fault
+        env:
+          SUT_BUGS: reject_99
+        run: |
+          docker compose up -d --wait --force-recreate --no-deps sut
+          sut/scripts/smoke.sh reject_99
+
+      - name: Collect service logs
+        if: always()
+        run: docker compose logs --no-color
+
+      - name: Remove CI containers and data
+        if: always()
+        run: docker compose down -v
