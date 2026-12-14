@@ -4,6 +4,17 @@ from starlette.exceptions import HTTPException
 
 from sut.schemas import ErrorDetail, ErrorResponse
 
+TOKEN_ERRORS = {
+    401: {
+        "model": ErrorResponse,
+        "description": (
+            "missing_token: Bearer header missing or malformed. "
+            "invalid_token: token invalid or revoked."
+        ),
+        "headers": {"WWW-Authenticate": {"schema": {"type": "string", "const": "Bearer"}}},
+    }
+}
+
 
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str, headers: dict[str, str] | None = None):

@@ -3,12 +3,15 @@ from sqlalchemy import select
 
 from sut.bugs import check_quantity
 from sut.db import Session
-from sut.errors import ApiError
+from sut.errors import TOKEN_ERRORS, ApiError
 from sut.models import Order
-from sut.schemas import DataResponse, OrderCreate, OrderList, OrderPatch, OrderView
+from sut.schemas import DataResponse, ErrorResponse, OrderCreate, OrderList, OrderPatch, OrderView
 from sut.security import CurrentAccount
 
-router = APIRouter(tags=["order"])
+router = APIRouter(tags=["order"], responses=TOKEN_ERRORS)
+ORDER_ERRORS = {
+    404: {"model": ErrorResponse, "description": "order_not_found: Order does not exist."}
+}
 
 
 async def find_order(session: Session, id: int, account_id: int) -> Order:
@@ -33,6 +36,7 @@ async def create_order(
 
 @router.get("/orders", response_model=DataResponse[OrderList])
 async def list_orders(account: CurrentAccount, session: Session):
+    """List all orders of the current account in ascending ID order."""
     items = (
         await session.scalars(
             select(Order).where(Order.account_id == account.id).order_by(Order.id)
@@ -41,12 +45,12 @@ async def list_orders(account: CurrentAccount, session: Session):
     return {"data": {"items": items, "total": len(items)}}
 
 
-@router.get("/orders/{id}", response_model=DataResponse[OrderView])
+@router.get("/orders/{id}", responses=ORDER_ERRORS, response_model=DataResponse[OrderView])
 async def get_order(id: int, account: CurrentAccount, session: Session):
     return {"data": await find_order(session, id, account.id)}
 
 
-@router.patch("/orders/{id}", response_model=DataResponse[OrderView])
+@router.patch("/orders/{id}", responses=ORDER_ERRORS, response_model=DataResponse[OrderView])
 async def update_order(
     id: int, body: OrderPatch, request: Request, account: CurrentAccount, session: Session
 ):
@@ -59,7 +63,7 @@ async def update_order(
     return {"data": order}
 
 
-@router.delete("/orders/{id}", status_code=204)
+@router.delete("/orders/{id}", responses=ORDER_ERRORS, status_code=204)
 async def delete_order(id: int, account: CurrentAccount, session: Session):
     order = await find_order(session, id, account.id)
     await session.delete(order)

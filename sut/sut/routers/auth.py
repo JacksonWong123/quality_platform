@@ -5,13 +5,22 @@ from sqlalchemy import select
 
 from sut.db import Session
 from sut.models import Account, AuthToken
-from sut.schemas import DataResponse, Login, TokenView
+from sut.schemas import DataResponse, ErrorResponse, Login, TokenView
 from sut.security import token_hash, unauthorized, verify_password
 
 router = APIRouter(tags=["account"])
 
 
-@router.post("/auth/login", response_model=DataResponse[TokenView])
+@router.post(
+    "/auth/login",
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "invalid_credentials: Invalid email or password.",
+        }
+    },
+    response_model=DataResponse[TokenView],
+)
 async def login(body: Login, session: Session):
     account = await session.scalar(
         select(Account)

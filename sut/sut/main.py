@@ -30,7 +30,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             await engine.dispose()
 
-    app = FastAPI(title="Shop API", lifespan=lifespan)
+    app = FastAPI(
+        title="Shop API", lifespan=lifespan, openapi_tags=[{"name": "account"}, {"name": "order"}]
+    )
     app.state.bugs = parse_bugs(settings.bugs)
     app.state.engine = engine
     app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
