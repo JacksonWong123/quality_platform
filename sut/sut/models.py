@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
+from enum import StrEnum
 
-from sqlalchemy import CHAR, BigInteger, ForeignKey, String
+from sqlalchemy import CHAR, BigInteger, Enum, ForeignKey, String
 from sqlalchemy.dialects.mysql import DATETIME
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -33,3 +34,19 @@ class AuthToken(Base):
     token_hash: Mapped[str] = mapped_column(CHAR(64), primary_key=True)
     account_id: Mapped[int] = mapped_column(ForeignKey("account.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DATETIME(fsp=6), default=utc_now)
+
+
+class OrderStatus(StrEnum):
+    created = "created"
+    cancelled = "cancelled"
+
+
+class Order(Timestamps, Base):
+    __tablename__ = "orders"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("account.id"), index=True)
+    product: Mapped[str] = mapped_column(String(64))
+    quantity: Mapped[int]
+    remark: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[OrderStatus] = mapped_column(Enum(OrderStatus), default=OrderStatus.created)

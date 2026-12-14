@@ -11,6 +11,8 @@ from pydantic import (
     model_validator,
 )
 
+from sut.models import OrderStatus
+
 
 class ErrorDetail(BaseModel):
     code: str
@@ -75,3 +77,32 @@ class PatchBody(RequestBody):
 class AccountPatch(PatchBody):
     nickname: Nickname | None = None
     password: Password | MISSING = MISSING
+
+
+Product = Annotated[str, Field(min_length=1, max_length=64)]
+Quantity = Annotated[int, Field(strict=True, ge=1, le=99)]
+Remark = Annotated[str, Field(max_length=200)]
+
+
+class OrderCreate(RequestBody):
+    product: Product
+    quantity: Quantity
+    remark: Remark | None = None
+
+
+class OrderView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    account_id: int
+    product: str
+    quantity: int
+    remark: str | None
+    status: OrderStatus
+    created_at: UtcTimestamp
+    updated_at: UtcTimestamp
+
+
+class OrderList(BaseModel):
+    items: list[OrderView]
+    total: int
