@@ -1,7 +1,15 @@
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
+from pydantic import (
+    MISSING,
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    model_validator,
+)
 
 
 class ErrorDetail(BaseModel):
@@ -52,3 +60,18 @@ class TokenView(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
     account_id: int
+
+
+class PatchBody(RequestBody):
+    model_config = ConfigDict(json_schema_extra={"minProperties": 1})
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one field is required")
+        return self
+
+
+class AccountPatch(PatchBody):
+    nickname: Nickname | None = None
+    password: Password | MISSING = MISSING
