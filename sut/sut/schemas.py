@@ -106,3 +106,9 @@ class OrderView(BaseModel):
 class OrderList(BaseModel):
     items: list[OrderView]
     total: int
+
+
+class OrderPatch(PatchBody):
+    quantity: Quantity | MISSING = MISSING
+    remark: Remark | None = None
+    status: OrderStatus | MISSING = MISSING

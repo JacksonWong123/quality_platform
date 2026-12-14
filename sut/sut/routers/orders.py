@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sut.db import Session
 from sut.errors import ApiError
 from sut.models import Order
-from sut.schemas import DataResponse, OrderCreate, OrderList, OrderView
+from sut.schemas import DataResponse, OrderCreate, OrderList, OrderPatch, OrderView
 from sut.security import CurrentAccount
 
 router = APIRouter(tags=["order"])
@@ -40,3 +40,19 @@ async def list_orders(account: CurrentAccount, session: Session):
 @router.get("/orders/{id}", response_model=DataResponse[OrderView])
 async def get_order(id: int, account: CurrentAccount, session: Session):
     return {"data": await find_order(session, id, account.id)}
+
+
+@router.patch("/orders/{id}", response_model=DataResponse[OrderView])
+async def update_order(id: int, body: OrderPatch, account: CurrentAccount, session: Session):
+    order = await find_order(session, id, account.id)
+    for field, value in body.model_dump(exclude_unset=True).items():
+        setattr(order, field, value)
+    await session.commit()
+    return {"data": order}
+
+
+@router.delete("/orders/{id}", status_code=204)
+async def delete_order(id: int, account: CurrentAccount, session: Session):
+    order = await find_order(session, id, account.id)
+    await session.delete(order)
+    await session.commit()
