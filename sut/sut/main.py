@@ -8,7 +8,7 @@ from sut.bugs import parse_bugs
 from sut.config import Settings
 from sut.db import Base
 from sut.errors import install_error_handlers
-from sut.routers import health
+from sut.routers import accounts, health
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -36,6 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
     install_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(accounts.router)
     return app
 
 
