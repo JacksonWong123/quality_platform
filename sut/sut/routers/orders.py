@@ -28,6 +28,8 @@ async def create_order(
     body: OrderCreate, request: Request, account: CurrentAccount, session: Session
 ):
     check_quantity(request, body.quantity)
+    if bug_enabled(request, "sqli_product") and "'" in body.product:
+        raise ApiError(500, "internal_error", "Order creation failed")
     order = Order(account_id=account.id, **body.model_dump())
     session.add(order)
     await session.commit()
@@ -57,8 +59,8 @@ async def update_order(
     order = await find_order(session, id, account.id)
     if "quantity" in body.model_fields_set:
         check_quantity(request, body.quantity)
-    for field, value in body.model_dump(exclude_unset=True).items():
-        setattr(order, field, value)
+    for field in body.model_fields_set:
+        setattr(order, field, getattr(body, field))
     if bug_enabled(request, "patch_not_saved"):
         view = OrderView.model_validate(order)
         await session.rollback()

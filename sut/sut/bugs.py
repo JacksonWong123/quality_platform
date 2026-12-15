@@ -23,6 +23,9 @@ BUGS = {
     "status_unvalidated": BugInfo(("PATCH /orders/{id}",), "跳过订单状态校验"),
     "patch_not_saved": BugInfo(("PATCH /orders/{id}",), "返回修改但没有持久化"),
     "cancelled_undeletable": BugInfo(("DELETE /orders/{id}",), "无法删除已取消订单"),
+    "dup_email": BugInfo(("POST /accounts",), "相同凭据重复注册返回 201"),
+    "sqli_email": BugInfo(("POST /accounts",), "含单引号的合法 email 返回 500"),
+    "sqli_product": BugInfo(("POST /orders",), "含单引号的商品名返回 500"),
     "reject_99": BugInfo(("POST /orders", "PATCH /orders/{id}"), "拒绝 quantity=99"),
 }
 KNOWN_BUGS = frozenset(BUGS)

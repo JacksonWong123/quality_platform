@@ -7,7 +7,7 @@ from sut.db import Session
 from sut.errors import TOKEN_ERRORS, ApiError
 from sut.models import Account, utc_now
 from sut.schemas import AccountCreate, AccountPatch, AccountView, DataResponse, ErrorResponse
-from sut.security import CurrentAccount, hash_password
+from sut.security import CurrentAccount, hash_password, verify_password
 
 router = APIRouter(tags=["account"])
 ACCOUNT_ERRORS = {
@@ -28,6 +28,14 @@ ACCOUNT_ERRORS = {
     response_model=DataResponse[AccountView],
 )
 async def register(body: AccountCreate, request: Request, session: Session):
+    if bug_enabled(request, "sqli_email") and "'" in body.email:
+        raise ApiError(500, "internal_error", "Registration failed")
+    if bug_enabled(request, "dup_email"):
+        previous = await session.scalar(
+            select(Account).where(Account.email == body.email, Account.deleted_at.is_(None))
+        )
+        if previous is not None and await verify_password(body.password, previous.password_hash):
+            return {"data": previous}
     if bug_enabled(request, "reregister_deleted_email"):
         previous = await session.scalar(
             select(Account)
