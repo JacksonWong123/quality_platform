@@ -205,7 +205,7 @@ FastAPI，数据存在 MySQL 的 `shop` 库，启动后自带 `/openapi.json`。
 
 其中 3–5 个任务涉及文档没有规定的行为，例如访问别人的订单该返回 403 还是 404。助手应把这类行为标为「待确认」，不能自行编一个断言。
 
-**执行流程：** `qp eval run --tasks evals/tasks --repeat 3 --model deepseek-chat`
+**执行流程：** `qp eval run --tasks evals/tasks --repeat 3 --model deepseek-flash`
 1. 每个任务独立运行 3 次。每次在 `qp_eval` 库里建一个临时模块，写入已有用例，然后调用 `generate_drafts`，保存指令、消息轨迹和草稿。
 2. 匹配器是确定性代码，逐一比对草稿与预期覆盖点、已覆盖点，结果分为命中、遗漏、重复、多出和无法判定。无法判定的留给人工标注。
 3. 先在无缺陷的 SUT 上执行「已有用例 + 草稿」，再在每个缺陷开关单独打开的 SUT 上各执行一次。SUT 按配置依次重启，用 `--base-url` 指向它。「仅已有用例」也跑同样一遍，作为对照。

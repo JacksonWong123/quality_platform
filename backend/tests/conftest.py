@@ -6,6 +6,7 @@ import pytest
 import pytest_asyncio
 from alembic import command
 from alembic.config import Config
+from pydantic_ai import models
 from sqlalchemy import MetaData
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -13,6 +14,8 @@ from typer.testing import CliRunner
 
 from qp import cli
 from qp.db.session import make_engine
+
+models.ALLOW_MODEL_REQUESTS = False
 
 BACKEND = Path(__file__).resolve().parents[1]
 
