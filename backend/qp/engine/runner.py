@@ -1,12 +1,20 @@
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from datetime import datetime
+from inspect import isawaitable
+from secrets import token_hex
 from time import perf_counter
 
 import httpx
+from sqlalchemy import select, update
 
+from qp.config import Settings
+from qp.db.base import utc_now
+from qp.db.models import Case, Module, Result, Run, Service
 from qp.engine.assertions import NON_JSON, evaluate
 from qp.engine.http import build_request, send
 from qp.engine.jsonpath import MISSING, resolve
-from qp.engine.models import CaseOutcome, CaseSpec, Scope
+from qp.engine.models import CaseOutcome, CaseSpec, Model, Scope
 
 
 @dataclass(frozen=True)
@@ -52,19 +60,6 @@ async def execute_case(case: CaseSpec, variables: dict, ctx: Context) -> CaseOut
         outcome.extracted = extracted
         outcome.status = "pass"
     return outcome
-
-
-from contextlib import AsyncExitStack
-from datetime import datetime
-from inspect import isawaitable
-from secrets import token_hex
-
-from sqlalchemy import select, update
-
-from qp.config import Settings
-from qp.db.base import utc_now
-from qp.db.models import Case, Module, Result, Run, Service
-from qp.engine.models import Model
 
 
 class RunResult(CaseOutcome):

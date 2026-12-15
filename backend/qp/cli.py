@@ -2,6 +2,7 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Annotated
+from uuid import UUID
 
 import httpx
 import typer
@@ -11,8 +12,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from qp.config import Settings
 from qp.db.models import Endpoint, Module, Service
 from qp.db.session import make_engine
-from qp.io.cases_yaml import export_module, import_file
+from qp.engine.runner import run
+from qp.io.cases_yaml import export_module, find_module, import_file
 from qp.io.openapi import sync_service
+from qp.output.console import github_summary, show_result, show_summary
+from qp.output.junit import write_junit
 
 app = typer.Typer(
     no_args_is_help=True, help="数据驱动的 API 自动化测试工具。", pretty_exceptions_enable=False
@@ -105,7 +109,8 @@ async def import_cases(factory, files, prune, dry_run, no_write_back):
         for warning in result.warnings:
             typer.echo(f"警告: {warning}", err=True)
         typer.echo(
-            f"{result.module}：新增 {result.added}、更新 {result.updated}、保留 {result.kept}、删除 {result.deleted}"
+            f"{result.module}：新增 {result.added}、更新 {result.updated}、"
+            f"保留 {result.kept}、删除 {result.deleted}"
         )
 
 
@@ -134,3 +139,41 @@ def cases_export(
     output: Annotated[Path | None, Option("-o", "--output")] = None,
 ):
     dispatch(write_export, module, service, output)
+
+
+async def run_cases(factory, module, case, start, service, base_url, junit):
+    if (case is None) == (module is None) or (start is not None and module is None):
+        raise ValueError("使用 --case UUID、--module M 或 --module M --from UUID")
+    if service and module is None:
+        raise ValueError("--service 需要 --module")
+    module_id = None
+    if module:
+        async with factory() as s:
+            row, _ = await find_module(s, module, service)
+            module_id = row.id
+    scope = "single" if case else "from" if start else "module"
+    summary = await run(
+        factory,
+        scope=scope,
+        module_id=module_id,
+        case_id=case or start,
+        base_url=base_url,
+        on_progress=show_result,
+    )
+    show_summary(summary)
+    if junit:
+        write_junit(summary, junit)
+    github_summary(summary)
+    return summary.exit_code
+
+
+@app.command("run")
+def run_command(
+    module: str | None = None,
+    case: UUID | None = None,
+    start: Annotated[UUID | None, Option("--from")] = None,
+    service: str | None = None,
+    base_url: str | None = None,
+    junit: Path | None = None,
+):
+    raise typer.Exit(dispatch(run_cases, module, case, start, service, base_url, junit))

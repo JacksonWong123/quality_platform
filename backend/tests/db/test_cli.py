@@ -61,3 +61,32 @@ async def test_catalog_cli(invoke, tmp_path):
     assert "ok" in await invoke("export", "--module", "order", "--service", "shop")
     source.write_text("invalid: true")
     await invoke("import", source, code=2)
+
+
+async def test_run_exit_codes(invoke, respx_mock, tmp_path, monkeypatch):
+    await add_shop(invoke)
+    source = tmp_path / "a.yaml"
+    summary = tmp_path / "summary.md"
+    summary.write_text("earlier\n")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    junit = tmp_path / "reports/out.xml"
+    source.write_text(
+        "service: shop\nmodule: order\ncases: [{title: ok, path: /orders, method: GET, assertions: [{type: status_eq, expected: 200}]}]"
+    )
+    await invoke("import", source)
+    from ruamel.yaml import YAML
+
+    case = YAML().load(source)["cases"][0]["id"]
+    respx_mock.get("https://override/orders").respond(200)
+    assert "PASS" in await invoke(
+        "run", "--module", "order", "--base-url", "https://override", "--junit", junit
+    )
+    assert junit.is_file()
+    respx_mock.get("https://shop/orders").respond(400)
+    assert "FAIL" in await invoke("run", "--case", case, code=1)
+    assert summary.read_text().startswith("earlier") and "FAIL" in summary.read_text()
+    await invoke("run", "--module", "account", "--from", case, code=2)
+    import httpx
+
+    respx_mock.get("https://shop/orders").mock(side_effect=httpx.ConnectError("offline"))
+    assert "offline" in await invoke("run", "--module", "order", code=2)
