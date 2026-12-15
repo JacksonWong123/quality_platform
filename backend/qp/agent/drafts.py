@@ -1,10 +1,12 @@
 import json
 from collections import defaultdict
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import Field, model_validator
+from sqlalchemy import select
 
+from qp.db.models import Case, Endpoint, Module
 from qp.engine.models import CaseSpec, Model
 from qp.engine.render import placeholders
 
@@ -144,3 +146,64 @@ def validate_drafts(draft_set: DraftSet, module_cases: list[CaseSpec], endpoints
                 overwritten[rule.var] = draft.key
             available.add(rule.var)
     return errors, warnings
+
+
+class SaveResult(Model):
+    created: dict[str, UUID]
+    updated: list[UUID]
+
+
+async def module_rows(session, module_id, *, lock=False):
+    query = select(Case).where(Case.module_id == module_id).order_by(Case.position, Case.id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return list(await session.scalars(query))
+
+
+async def endpoint_pairs(session, service_id):
+    return set(
+        (
+            await session.execute(
+                select(Endpoint.method, Endpoint.path).where(
+                    Endpoint.service_id == service_id, Endpoint.is_deleted.is_(False)
+                )
+            )
+        ).all()
+    )
+
+
+async def apply_drafts(session, module_id, draft_set: DraftSet, keys=None) -> SaveResult:
+    # Lock the parent too: an empty module has no case row to serialize on.
+    module = await session.scalar(select(Module).where(Module.id == module_id).with_for_update())
+    if module is None:
+        raise ValueError("模块不存在")
+    existing = {r.id: r for r in await module_rows(session, module_id, lock=True)}
+    errors, _ = validate_drafts(
+        draft_set,
+        [r.spec() for r in existing.values()],
+        await endpoint_pairs(session, module.service_id),
+    )
+    if errors:
+        raise ValueError("\n".join(errors))
+    order = plan_order(existing, draft_set.drafts, keys)
+    selected = None if keys is None else set(keys)
+    result = SaveResult(created={}, updated=[])
+    for draft in draft_set.drafts:
+        if selected is not None and draft.key not in selected:
+            continue
+        values = draft.case.model_dump(mode="json", exclude={"id"})
+        if draft.target_case_id is None:
+            case_id = uuid4()
+            row = Case(id=str(case_id), module_id=module_id, **values)
+            session.add(row)
+            existing[draft.key] = row
+            result.created[draft.key] = case_id
+        else:
+            row = existing[str(draft.target_case_id)]
+            for name, value in values.items():
+                setattr(row, name, value)
+            result.updated.append(draft.target_case_id)
+    for position, identifier in enumerate(order):
+        existing[identifier].position = position
+    await session.flush()
+    return result
