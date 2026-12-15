@@ -1,3 +1,8 @@
+import json
+
+from pydantic_ai import ToolApproved, ToolDenied
+from pydantic_ai.messages import FunctionToolCallEvent, ModelMessagesTypeAdapter
+from rich.markdown import Markdown
 from rich.table import Table
 
 from qp.agent.compare import ReportDiff
@@ -61,3 +66,67 @@ def show_drafts(drafts, warnings, keys=None):
         console.print(table)
     for warning in warnings:
         console.print(warning, style="yellow")
+
+
+def show_event(event):
+    if isinstance(event, FunctionToolCallEvent):
+        console.print(f"◆ {event.part.tool_name}({event.part.args_as_json_str()})", style="cyan")
+
+
+async def ask_approval(approval, prompt):
+    show_drafts(approval.batch.drafts, approval.batch.warnings, approval.keys)
+    while True:
+        action = (await prompt("a 全部保存 / s 选择 key / r 拒绝并反馈 > ")).strip().lower()
+        if action == "a":
+            return True
+        if action == "r":
+            return ToolDenied(message=await prompt("修改意见 > "))
+        if action == "s":
+            keys = (await prompt("要保存的 key（空格或逗号分隔）> ")).replace(",", " ").split()
+            if keys and set(keys) <= set(approval.keys):
+                return ToolApproved(override_args={"batch_id": approval.batch_id, "keys": keys})
+            console.print(f"可选 key：{', '.join(approval.keys)}")
+        elif action == "/exit":
+            raise EOFError
+        else:
+            console.print("请输入 a、s 或 r。")
+
+
+def transcript_segment(chat):
+    return {
+        "messages": ModelMessagesTypeAdapter.dump_python(chat.messages, mode="json"),
+        "batches": {k: b.model_dump(mode="json") for k, b in chat.deps.batches.items()},
+    }
+
+
+async def chat_loop(chat, prompt, transcript=None):
+    cleared = []
+    try:
+        while True:
+            text = (await prompt("qp > ")).strip()
+            if text == "/exit":
+                break
+            if text == "/clear":
+                if transcript and chat.messages:
+                    cleared.append(transcript_segment(chat))
+                chat.clear()
+                console.print("已清空会话")
+                continue
+            if not text:
+                continue
+            turn = await chat.send(text, show_event)
+            while True:
+                if turn.text:
+                    console.print(Markdown(turn.text))
+                if not turn.approvals:
+                    break
+                decisions = {p.tool_call_id: await ask_approval(p, prompt) for p in turn.approvals}
+                turn = await chat.resolve(decisions, show_event)
+    except (EOFError, KeyboardInterrupt):
+        pass
+    finally:
+        if transcript:
+            data = transcript_segment(chat)
+            if cleared:
+                data["cleared_sessions"] = cleared
+            transcript.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")

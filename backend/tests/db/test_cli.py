@@ -116,3 +116,38 @@ async def test_report_diff(invoke):
     await invoke("run", "--module", "order")
     assert "+0.00" in await invoke("report", "diff", "--module", "order")
     await invoke("report", "diff", "42", "--module", "order", code=2)
+
+
+async def test_chat_command(invoke, session_factory, monkeypatch, tmp_path):
+    import json
+
+    from qp.agent.generate import generator_agent
+    from tests.agent_helpers import script
+    from tests.db.test_generate import steps
+    from tests.unit.test_drafts import batch, draft
+
+    await add_shop(invoke)
+    generator, _ = script(steps(batch(draft()).model_dump(mode="json")))
+    model, _ = script(
+        [("draft_cases", {"instruction": "补测"}), ("save_cases", {"batch_id": "b1"}), "保存成功"]
+    )
+    answers = iter(["补测", "a", "/exit"])
+
+    async def prompt(_):
+        return next(answers)
+
+    monkeypatch.setattr("qp.cli.make_prompt", lambda: prompt)
+    monkeypatch.setattr("qp.cli.build_model", lambda name: model)
+    path = tmp_path / "chat.json"
+    with generator_agent.override(model=generator):
+        output = await invoke("chat", "--module", "order", "--transcript", path)
+    assert "draft_cases" in output and "保存成功" in output
+    data = json.loads(path.read_text())
+    assert data["messages"] and data["batches"]["b1"]["saved"]["d1"]
+    assert "d1" in await invoke("export", "--module", "order")
+
+
+async def test_assistant_config_errors(invoke, monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    assert "DEEPSEEK_API_KEY" in await invoke("chat", "--module", "order", code=2)
+    assert "DEEPSEEK_API_KEY" in await invoke("draft", "补测", "--module", "order", code=2)

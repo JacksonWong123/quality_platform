@@ -6,12 +6,14 @@ from uuid import UUID
 
 import httpx
 import typer
+from prompt_toolkit import PromptSession
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from qp.agent.chat import ChatSession
 from qp.agent.compare import module_diff
-from qp.agent.deps import GenerationContext
-from qp.agent.generate import generate_drafts
+from qp.agent.deps import AssistantDeps, GenerationContext
+from qp.agent.generate import context_description, generate_drafts
 from qp.agent.model import build_model
 from qp.config import Settings
 from qp.db.models import Endpoint, Module, Service
@@ -19,7 +21,7 @@ from qp.db.session import make_engine
 from qp.engine.runner import run
 from qp.io.cases_yaml import export_module, find_module, import_file
 from qp.io.openapi import sync_service
-from qp.output.assistant import show_diff, show_drafts
+from qp.output.assistant import chat_loop, show_diff, show_drafts
 from qp.output.console import github_summary, show_result, show_summary, totals
 from qp.output.junit import write_junit
 from qp.reports import load_run, recent_reports
@@ -271,5 +273,33 @@ def draft_command(
         if output:
             output.write_text(result.model_dump_json(indent=2), encoding="utf-8")
         show_drafts(result.drafts, result.warnings)
+
+    dispatch(action)
+
+
+def make_prompt():
+    return PromptSession().prompt_async
+
+
+@app.command("chat")
+def chat_command(
+    module: Annotated[str, Option()],
+    service: str | None = None,
+    case: Annotated[list[UUID] | None, Option("--case")] = None,
+    base_url: str | None = None,
+    model: str | None = None,
+    transcript: Path | None = None,
+):
+    async def action(factory):
+        deps = AssistantDeps(
+            session_factory=factory,
+            module=module,
+            service=service,
+            selected_case_ids=tuple(case or ()),
+            base_url=base_url,
+        )
+        chat = ChatSession(deps, model=build_model(model))
+        typer.echo(await context_description(deps))
+        await chat_loop(chat, make_prompt(), transcript)
 
     dispatch(action)
