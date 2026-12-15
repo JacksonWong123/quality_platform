@@ -118,3 +118,7 @@ uv run qp chat --service shop --module order --transcript /tmp/order-chat.json
 4. 在仓库根目录执行 `SUT_BUGS= docker compose up -d --wait --force-recreate --no-deps sut` 恢复正常模式。
 
 **已验证的回归基线**　脚本化 FunctionModel 通过同一个审批入口新增 0、99、100 三条边界用例，真实 SUT 从 12/12 通过变为 15/15 通过。开启 `reject_99` 后为 14/15，仅 quantity=99 从 pass 变为 fail，`status_eq` 预期 201，实际为 400。0 和 100 的 schema 校验仍返回 422。复现正常路径用 `QP_E2E_SUT_URL=http://127.0.0.1:8001 uv run pytest -m e2e`，同时设置 `QP_E2E_FAULT_URL` 指向开启缺陷的第二个实例可验证失败归因。
+
+**2026-12-15 真实模型演示**　使用 `deepseek-flash` 和原始 12 条订单用例。独立运行 `qp draft` 得到 7 条草稿。聊天中输入「补测 quantity 的边界值」后，首批 11 条草稿也涵盖了类型校验、PATCH 和清理场景。拒绝该批后库中仍有 12 条用例。明确限定为 POST /orders 的 0、99、100 三个整数边界后，第二批恰好 3 条，审批后插入「删除后查单」与「删除账号」之间。模型正确指出 quantity=1 已有覆盖，以及软删除账号会保留已有订单。
+
+正常模式报告 2 为 15/15 通过。在相同地址开启 `reject_99` 后，聊天助手运行同一模块，报告 3 为 14/15 通过。助手在运行后调用了 `compare_reports`，回答「通过率为什么下降」时复用了该结果。明确要求重新比较报告 2 和 3 后，助手再次调用工具。两次解读均与 `qp report diff 2 3 --module order` 一致，唯一下降来自 quantity=99 的 `status_eq`，预期 201，实际 400。
