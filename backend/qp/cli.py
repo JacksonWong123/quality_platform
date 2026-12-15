@@ -10,12 +10,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from qp.config import Settings
-from qp.db.models import Endpoint, Module, Service
+from qp.db.models import Endpoint, Module, Result, Run, Service
 from qp.db.session import make_engine
-from qp.engine.runner import run
+from qp.engine.runner import RunResult, RunSummary, run
 from qp.io.cases_yaml import export_module, find_module, import_file
 from qp.io.openapi import sync_service
-from qp.output.console import github_summary, show_result, show_summary
+from qp.output.console import github_summary, show_result, show_summary, totals
 from qp.output.junit import write_junit
 
 app = typer.Typer(
@@ -177,3 +177,67 @@ def run_command(
     junit: Path | None = None,
 ):
     raise typer.Exit(dispatch(run_cases, module, case, start, service, base_url, junit))
+
+
+report_app = typer.Typer(no_args_is_help=True)
+app.add_typer(report_app, name="report")
+
+
+async def list_reports(factory, module, service, limit):
+    async with factory() as s:
+        row, _ = await find_module(s, module, service)
+        runs = await s.scalars(
+            select(Run)
+            .where(Run.module_id == row.id, Run.is_report.is_(True))
+            .order_by(Run.id.desc())
+            .limit(limit)
+        )
+        for record in runs:
+            summary = RunSummary.from_run(record, row.name, [])
+            typer.echo(
+                f"Run {record.id}  {record.started_at} UTC  {record.status}  {record.base_url}  {totals(summary)}"
+            )
+
+
+@report_app.command("list")
+def report_list(
+    module: Annotated[str, Option()],
+    service: str | None = None,
+    limit: Annotated[int, Option(min=1)] = 20,
+):
+    dispatch(list_reports, module, service, limit)
+
+
+async def read_report(factory, run_id, module, service):
+    if (run_id is None or service) and not module:
+        raise ValueError("请指定 --module")
+    async with factory() as s:
+        query = select(Run, Module.name).join(Module)
+        if module:
+            row, _ = await find_module(s, module, service)
+            query = query.where(Run.module_id == row.id)
+        if run_id is None:
+            query = query.where(Run.is_report.is_(True)).order_by(Run.id.desc()).limit(1)
+        else:
+            query = query.where(Run.id == run_id)
+        pair = (await s.execute(query)).one_or_none()
+        if pair is None:
+            raise ValueError("运行记录不存在")
+        record, name = pair
+        rows = await s.scalars(
+            select(Result).where(Result.run_id == record.id).order_by(Result.position)
+        )
+        results = [RunResult.model_validate(r, from_attributes=True) for r in rows]
+        return RunSummary.from_run(record, name, results)
+
+
+@report_app.command("show")
+def report_show(
+    run_id: Annotated[int | None, typer.Argument()] = None,
+    module: str | None = None,
+    service: str | None = None,
+):
+    summary = dispatch(read_report, run_id, module, service)
+    for result in summary.results:
+        show_result(result)
+    show_summary(summary)

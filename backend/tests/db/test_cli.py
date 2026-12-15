@@ -90,3 +90,32 @@ async def test_run_exit_codes(invoke, respx_mock, tmp_path, monkeypatch):
 
     respx_mock.get("https://shop/orders").mock(side_effect=httpx.ConnectError("offline"))
     assert "offline" in await invoke("run", "--module", "order", code=2)
+
+
+async def test_reports_use_saved_snapshot(invoke, tmp_path, respx_mock):
+    import re
+
+    from ruamel.yaml import YAML
+
+    await add_shop(invoke)
+    source = tmp_path / "a.yaml"
+    source.write_text(
+        "service: shop\nmodule: order\ncases: [{title: original, path: /orders, method: GET}]"
+    )
+    await invoke("import", source)
+    doc = YAML().load(source)
+    respx_mock.get("https://shop/orders").respond(200)
+    module_run = await invoke("run", "--module", "order")
+    single_run = await invoke("run", "--case", doc["cases"][0]["id"])
+    report_id = re.search(r"Run (\d+)", module_run)[1]
+    single_id = re.search(r"Run (\d+)", single_run)[1]
+    doc["cases"] = []
+    YAML().dump(doc, source)
+    await invoke("import", source, "--prune")
+    listing = await invoke("report", "list", "--module", "order", "--limit", "1")
+    assert f"Run {report_id} " in listing and f"Run {single_id} " not in listing
+    latest = await invoke("report", "show", "--module", "order")
+    assert f"Run {report_id} " in latest and "original" in latest
+    assert "original" in await invoke("report", "show", single_id)
+    await invoke("report", "show", single_id, "--module", "account", code=2)
+    await invoke("report", "show", "--module", "account", code=2)
