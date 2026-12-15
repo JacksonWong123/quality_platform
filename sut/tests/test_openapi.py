@@ -74,3 +74,16 @@ def test_switch_is_invisible_to_openapi(spec):
         "400" not in op["responses"] for path in spec["paths"].values() for op in path.values()
     )
     assert create_app(Settings(bugs="reject_99")).openapi() == spec
+
+
+def test_all_switches_preserve_snapshot():
+    from pathlib import Path
+
+    from sut.bugs import KNOWN_BUGS
+
+    fixture = Path(__file__).resolve().parents[2] / "backend/tests/fixtures/shop_openapi.json"
+    for enabled in ("", ",".join(sorted(KNOWN_BUGS))):
+        spec = create_app(Settings(bugs=enabled)).openapi()
+        assert (
+            json.dumps(spec, ensure_ascii=False, indent=2) + "\n"
+        ).encode() == fixture.read_bytes()

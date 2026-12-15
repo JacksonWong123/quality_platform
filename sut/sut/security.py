@@ -14,19 +14,20 @@ from sut.models import Account, AuthToken
 ITERATIONS = 600_000
 
 
-def _derive(password: str, salt: bytes) -> bytes:
-    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, ITERATIONS)
+def _derive(password: str, salt: bytes, iterations: int) -> bytes:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
 
 
-async def hash_password(password: str) -> str:
+async def hash_password(password: str, iterations: int = ITERATIONS) -> str:
     salt = secrets.token_bytes(16)
-    digest = await run_in_threadpool(_derive, password, salt)
-    return f"{salt.hex()}:{digest.hex()}"
+    digest = await run_in_threadpool(_derive, password, salt, iterations)
+    return f"{iterations}:{salt.hex()}:{digest.hex()}"
 
 
 async def verify_password(password: str, stored: str) -> bool:
-    salt, digest = stored.split(":")
-    actual = await run_in_threadpool(_derive, password, bytes.fromhex(salt))
+    *prefix, salt, digest = stored.split(":")
+    iterations = int(prefix[0]) if prefix else ITERATIONS
+    actual = await run_in_threadpool(_derive, password, bytes.fromhex(salt), iterations)
     return secrets.compare_digest(actual, bytes.fromhex(digest))
 
 

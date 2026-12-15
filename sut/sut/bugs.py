@@ -1,8 +1,40 @@
+from contextvars import ContextVar
+from dataclasses import dataclass
+
 from fastapi import Request
 
 from sut.errors import ApiError
 
-KNOWN_BUGS = frozenset({"reject_99"})
+
+@dataclass(frozen=True)
+class BugInfo:
+    endpoints: tuple[str, ...]
+    summary: str
+
+
+BUGS = {
+    "reject_99": BugInfo(("POST /orders", "PATCH /orders/{id}"), "拒绝 quantity=99"),
+}
+KNOWN_BUGS = frozenset(BUGS)
+_active = ContextVar("active_bugs", default=frozenset())
+
+
+def bug_active(name: str) -> bool:
+    return name in _active.get()
+
+
+class BugContext:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        token = _active.set(frozenset(scope["app"].state.bugs))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _active.reset(token)
 
 
 def parse_bugs(raw: str) -> set[str]:

@@ -1,10 +1,9 @@
-from fastapi import APIRouter
-from sqlalchemy import delete
+from fastapi import APIRouter, Request
 from sqlalchemy.exc import IntegrityError
 
 from sut.db import Session
 from sut.errors import TOKEN_ERRORS, ApiError
-from sut.models import Account, AuthToken, utc_now
+from sut.models import Account, utc_now
 from sut.schemas import AccountCreate, AccountPatch, AccountView, DataResponse, ErrorResponse
 from sut.security import CurrentAccount, hash_password
 
@@ -26,9 +25,11 @@ ACCOUNT_ERRORS = {
     },
     response_model=DataResponse[AccountView],
 )
-async def register(body: AccountCreate, session: Session):
+async def register(body: AccountCreate, request: Request, session: Session):
     account = Account(
-        email=body.email, password_hash=await hash_password(body.password), nickname=body.nickname
+        email=body.email,
+        password_hash=await hash_password(body.password, request.app.state.pbkdf2_iterations),
+        nickname=body.nickname,
     )
     session.add(account)
     try:
@@ -47,13 +48,17 @@ def require_self(id: int, account: Account):
 
 
 @router.patch("/accounts/{id}", responses=ACCOUNT_ERRORS, response_model=DataResponse[AccountView])
-async def update_account(id: int, body: AccountPatch, account: CurrentAccount, session: Session):
+async def update_account(
+    id: int, body: AccountPatch, request: Request, account: CurrentAccount, session: Session
+):
     """Update one or more fields. Send a null nickname to clear it."""
     require_self(id, account)
     if "nickname" in body.model_fields_set:
         account.nickname = body.nickname
     if "password" in body.model_fields_set:
-        account.password_hash = await hash_password(body.password)
+        account.password_hash = await hash_password(
+            body.password, request.app.state.pbkdf2_iterations
+        )
     await session.commit()
     return {"data": account}
 
@@ -63,5 +68,4 @@ async def delete_account(id: int, account: CurrentAccount, session: Session):
     """Soft-delete the account and revoke all of its tokens. Existing orders are retained."""
     require_self(id, account)
     account.deleted_at = utc_now()
-    await session.execute(delete(AuthToken).where(AuthToken.account_id == account.id))
     await session.commit()
