@@ -25,3 +25,22 @@ def test_lifecycle_and_missing_resource():
     assert observe("DELETE", "/accounts/{id}", "/accounts/1", "a", 204).auth == "valid"
     assert observe("GET", "/orders", "/orders", "a", 401).auth == "deleted"
     assert observe("GET", "/orders", "/orders", None, 401).auth == "none"
+
+
+def test_deleted_order_cannot_match_an_owned_live_order():
+    from qp.eval.facts import Fact
+    from qp.eval.match import request_matches
+    from qp.eval.tasks import RequestPattern
+
+    deletion = Fact(
+        "DELETE", "/orders/{id}", None, {}, owner="self", resource="9", response_status=204
+    )
+    repeated = Fact(
+        "DELETE", "/orders/{id}", None, {}, resource="9", observed=True, prior=(deletion,)
+    )
+    assert (
+        request_matches(
+            RequestPattern(method="DELETE", path="/orders/{id}", owner="self"), repeated
+        )
+        is False
+    )

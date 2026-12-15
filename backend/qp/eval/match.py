@@ -16,6 +16,14 @@ def request_matches(pattern, fact):
         actual = getattr(fact, name)
         if expected is not None:
             if actual is None:
+                if name == "owner" and any(
+                    earlier.method == "DELETE"
+                    and earlier.path == fact.path
+                    and earlier.resource == fact.resource
+                    and earlier.response_status == 204
+                    for earlier in fact.prior
+                ):
+                    return False
                 unknown = True
             elif expected != actual:
                 return False
