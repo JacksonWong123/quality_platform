@@ -75,7 +75,12 @@ def issues_for(sample, task):
             add(m["result"], f"{m['draft']}/{m['point'] or '-'}", by_id.get(m["point"]), m["basis"])
     for key, status in sample["draft_status"].items():
         if status != "pass":
-            add(status, key)
+            case_id = sample["case_ids"].get(key)
+            evidence = sample["clean_errors"].get(case_id, {})
+            reason = evidence.get("error") or ", ".join(evidence.get("failed_assertions", []))
+            if evidence.get("missing_vars"):
+                reason = "缺少变量 " + ", ".join(evidence["missing_vars"])
+            add(status, key, basis=reason or sample["error"] or "")
     for key in sample["broken"]:
-        add("broken", key)
+        add("broken", key, basis=sample["clean_errors"][key]["title"])
     return issues

@@ -51,15 +51,15 @@ def render_report(directory, labels_path=LABELS):
         "",
         "## 任务明细",
         "",
-        "| 样本 | 命中 | 误报 | 请求 | Token | 生成耗时（秒） |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| 样本 | 命中 | 误报 | 请求 | Token | 生成耗时（秒） | 执行耗时（秒） |",
+        "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for s in samples:
         tokens = sum(s["usage"].get(k, 0) for k in ("input_tokens", "output_tokens"))
         lines.append(
             f"| [{s['id']}]({s['trace']}) | {len(s['hits'])}/{len(s['points'])} | "
             f"{s['metrics']['false_positives']} | {s['usage'].get('requests', 0)} | "
-            f"{tokens} | {s['generation_seconds']:.2f} |"
+            f"{tokens} | {s['generation_seconds']:.2f} | {s.get('execution_seconds', 0):.2f} |"
         )
     lines += [
         "",

@@ -33,6 +33,9 @@ class Sample:
     error: str | None = None
     error_stage: str | None = None
     generation_seconds: float = 0.0
+    execution_seconds: float = 0.0
+    run_ids: dict = field(default_factory=dict)
+    clean_errors: dict = field(default_factory=dict)
     clean: dict = field(default_factory=dict)
     facts: dict = field(default_factory=dict)
     detections: dict = field(default_factory=dict)
@@ -71,6 +74,7 @@ async def generate(sample, factory, generator, out):
 
 
 async def execute(sample, factory, client, base_url, bug):
+    started = perf_counter()
     summary = await run(
         factory,
         module_id=sample.workspace.module_id,
@@ -78,10 +82,24 @@ async def execute(sample, factory, client, base_url, bug):
         base_url=base_url,
         client=client,
     )
+    sample.execution_seconds += perf_counter() - started
+    sample.run_ids[bug or "clean"] = summary.id
     statuses = {r.case_id: r.status for r in summary.results}
     if bug:
         sample.detections[bug] = detected(sample.clean, statuses)
     else:
+        sample.clean_errors = {
+            r.case_id: {
+                "title": r.case_snapshot["title"],
+                "status": r.status,
+                "http_status": r.response["status"] if r.response else None,
+                "error": r.error,
+                "missing_vars": r.missing_vars,
+                "failed_assertions": [a.message for a in r.assertion_results if not a.passed],
+            }
+            for r in summary.results
+            if r.status != "pass"
+        }
         sample.clean = statuses
         sample.facts = execution_facts(summary.results)
 
@@ -113,6 +131,9 @@ def analyze(sample, baseline):
         "tools": sample.tools,
         "usage": sample.usage,
         "generation_seconds": sample.generation_seconds,
+        "execution_seconds": sample.execution_seconds,
+        "run_ids": sample.run_ids,
+        "clean_errors": sample.clean_errors,
         "points": {p.id: p.kind for p in sample.task.points},
         "hits": sorted(hits),
         "matches": matches,
@@ -165,6 +186,9 @@ async def evaluate(
 ):
     from qp.eval.report import render_report
 
+    revision = await asyncio.to_thread(
+        subprocess.run, ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
+    )
     started = perf_counter()
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     out.mkdir(parents=True, exist_ok=True)
@@ -206,7 +230,8 @@ async def evaluate(
     by_task = {s.task.id: s for s in work if s.repeat == 0}
     samples = [analyze(s, by_task[s.task.id]) for s in work if s.repeat > 0]
     baselines = [
-        {"task": s.task.id, "clean": s.clean, "detections": s.detections} for s in by_task.values()
+        {"task": s.task.id, "clean": s.clean, "detections": s.detections, "run_ids": s.run_ids}
+        for s in by_task.values()
     ]
     references = [analyze(s, by_task[s.task.id]) for s in work if s.repeat < 0]
     if references:
@@ -226,9 +251,6 @@ async def evaluate(
     for base in baselines:
         if any(s != "pass" for s in base["clean"].values()):
             failed.append(base["task"] + "/seed")
-    revision = await asyncio.to_thread(
-        subprocess.run, ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
-    )
     manifest = {
         "id": run_id,
         "model": model,
