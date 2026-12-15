@@ -97,3 +97,24 @@ SUT_BUGS= docker compose up -d --wait --force-recreate --no-deps sut
 ```
 
 CI 的 `backend-test` 检查格式并运行单元与数据库测试。`regression` 在正常 SUT 上运行三个模块和端到端测试，上传 `regression-junit`。`bug-canary` 检查开启缺陷后仅有 quantity=99 下单失败。
+
+## AI 助手
+
+先按上文启动服务、迁移平台库并导入订单模块。真实模型使用环境变量 `DEEPSEEK_API_KEY`，默认模型为 `deepseek-flash`。可通过 `QP_AI_MODEL` 或单次命令的 `--model` 指定模型。带供应商前缀的名称（如 `openai:gpt-4o`）使用该供应商的凭据。
+
+```sh
+cd backend  # 从仓库根目录执行
+uv run qp draft --service shop --module order '补测 quantity 的边界值' --json /tmp/drafts.json
+uv run qp chat --service shop --module order --transcript /tmp/order-chat.json
+```
+
+`draft` 输出草稿、告警、模型用量及消息轨迹。两条命令都支持重复传入 `--case UUID` 选中用例。聊天时输入「补测 quantity 的边界值」，核对已覆盖的 quantity=1、新草稿的断言和插入位置。审批界面输入 `a` 保存本次请求中的全部草稿，`s` 按 key 选择，`r` 拒绝并给出修改意见。批准的内容保存在数据库中，可用 `qp export` 导出。输入 `/clear` 开始新会话，`/exit` 退出。轨迹包含模型读取的用例和工具结果，请按其中数据的权限保存。
+
+**演示流程**
+
+1. 批准草稿后，在对话里输入「运行 order 模块」，或另开终端运行 `uv run qp run --module order`。记录正常模式报告。
+2. 在仓库根目录执行 `SUT_BUGS=reject_99 docker compose up -d --wait --force-recreate --no-deps sut`。在对话里输入「再跑一次 order 模块」，然后问「通过率为什么下降」。
+3. 输入 `/exit` 保存 transcript。在 `backend/` 运行 `uv run qp report diff --module order` 核对最近两份报告。也可用 `uv run qp report diff A B --module order` 指定两次运行。
+4. 在仓库根目录执行 `SUT_BUGS= docker compose up -d --wait --force-recreate --no-deps sut` 恢复正常模式。
+
+**已验证的回归基线**　脚本化 FunctionModel 通过同一个审批入口新增 0、99、100 三条边界用例，真实 SUT 从 12/12 通过变为 15/15 通过。开启 `reject_99` 后为 14/15，仅 quantity=99 从 pass 变为 fail，`status_eq` 预期 201，实际为 400。0 和 100 的 schema 校验仍返回 422。复现正常路径用 `QP_E2E_SUT_URL=http://127.0.0.1:8001 uv run pytest -m e2e`，同时设置 `QP_E2E_FAULT_URL` 指向开启缺陷的第二个实例可验证失败归因。

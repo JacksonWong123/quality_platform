@@ -261,7 +261,7 @@ async def generate_drafts(ctx: GenerationContext, instruction: str, *,
   1. 输入「补测 quantity 的边界值」。助手调用 `list_cases` 和 `get_endpoint_spec`，指出 quantity=1 已由「下单 quantity=1」覆盖，起草 0（422）、99（201）、100（422）三条。草稿的位置不破坏「订单列表 total=1」的断言，也不覆盖 `order_id`。
   2. 选择 `a` 批准保存。`qp run --module order` 在无缺陷的 SUT 上全部通过（证明草稿没有误报，也没有破坏已有用例）。
   3. 用 `SUT_BUGS=reject_99` 重启 SUT，在对话中说「再跑一次 order 模块」：quantity=99 那条失败。
-  4. 问「通过率为什么下降」：助手调用 `compare_reports`，指出 99 那条由 pass 变为 fail，`status_eq` 预期 201、实际 422，并且没有其他变化。
+  4. 问「通过率为什么下降」：助手调用 `compare_reports`，指出 99 那条由 pass 变为 fail，`status_eq` 预期 201、实际 400（阶段 0 的 `reject_99` 业务错误），并且没有其他变化。
   5. 用 `--transcript` 保存这次对话；`qp report diff --module order` 输出同样的结论。
 - `qp draft --module order "补测 quantity 边界" --json drafts.json` 产出草稿和消息轨迹，供阶段 3 参考。
 - push 后 `backend-test`、`regression`（含新的 e2e）、`bug-canary`、`sut-test` 都通过。
