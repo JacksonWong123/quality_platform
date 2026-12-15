@@ -14,6 +14,15 @@ BUGS = {
     "email_case_sensitive": BugInfo(("POST /accounts",), "注册时区分 email 大小写"),
     "email_unvalidated": BugInfo(("POST /accounts",), "接受无效 email"),
     "reregister_deleted_email": BugInfo(("POST /accounts",), "允许使用已删除账号的 email 再注册"),
+    "accept_100": BugInfo(("POST /orders",), "接受 quantity=100"),
+    "create_qty_zero_ok": BugInfo(("POST /orders",), "接受 quantity=0"),
+    "create_qty_negative_ok": BugInfo(("POST /orders",), "接受负数 quantity"),
+    "quantity_lax_type": BugInfo(("POST /orders",), "接受字符串 quantity"),
+    "product_no_maxlen": BugInfo(("POST /orders",), "超长商品名写入失败"),
+    "update_qty_unchecked": BugInfo(("PATCH /orders/{id}",), "接受非正数 quantity"),
+    "status_unvalidated": BugInfo(("PATCH /orders/{id}",), "跳过订单状态校验"),
+    "patch_not_saved": BugInfo(("PATCH /orders/{id}",), "返回修改但没有持久化"),
+    "cancelled_undeletable": BugInfo(("DELETE /orders/{id}",), "无法删除已取消订单"),
     "reject_99": BugInfo(("POST /orders", "PATCH /orders/{id}"), "拒绝 quantity=99"),
 }
 KNOWN_BUGS = frozenset(BUGS)

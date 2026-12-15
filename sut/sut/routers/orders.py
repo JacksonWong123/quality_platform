@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request
 from sqlalchemy import select
 
-from sut.bugs import check_quantity
+from sut.bugs import bug_enabled, check_quantity
 from sut.db import Session
 from sut.errors import TOKEN_ERRORS, ApiError
 from sut.models import Order
@@ -59,12 +59,18 @@ async def update_order(
         check_quantity(request, body.quantity)
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(order, field, value)
+    if bug_enabled(request, "patch_not_saved"):
+        view = OrderView.model_validate(order)
+        await session.rollback()
+        return {"data": view}
     await session.commit()
     return {"data": order}
 
 
 @router.delete("/orders/{id}", responses=ORDER_ERRORS, status_code=204)
-async def delete_order(id: int, account: CurrentAccount, session: Session):
+async def delete_order(id: int, request: Request, account: CurrentAccount, session: Session):
     order = await find_order(session, id, account.id)
+    if order.status == "cancelled" and bug_enabled(request, "cancelled_undeletable"):
+        raise ApiError(409, "order_cancelled", "Cancelled order cannot be deleted")
     await session.delete(order)
     await session.commit()

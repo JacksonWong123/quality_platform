@@ -39,7 +39,9 @@ async def client(app):
                 await conn.execute(text(f"TRUNCATE TABLE `{table.name}`"))
         finally:
             await conn.execute(text("SET FOREIGN_KEY_CHECKS=1"))
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://sut") as http:
+    async with AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://sut"
+    ) as http:
         yield http
 
 

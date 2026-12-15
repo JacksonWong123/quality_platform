@@ -101,6 +101,27 @@ class OrderCreate(RequestBody):
     quantity: Quantity
     remark: Remark | None = None
 
+    @field_validator("quantity", mode="wrap")
+    @classmethod
+    def create_quantity(cls, value, handler):
+        if type(value) is int:
+            if value == 100 and bug_active("accept_100"):
+                return value
+            if value == 0 and bug_active("create_qty_zero_ok"):
+                return value
+            if value < 0 and bug_active("create_qty_negative_ok"):
+                return value
+        if bug_active("quantity_lax_type") and isinstance(value, str) and value.isdecimal():
+            return handler(int(value))
+        return handler(value)
+
+    @field_validator("product", mode="wrap")
+    @classmethod
+    def product_length(cls, value, handler):
+        if bug_active("product_no_maxlen") and isinstance(value, str) and len(value) > 64:
+            return value
+        return handler(value)
+
 
 class OrderView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -124,3 +145,20 @@ class OrderPatch(PatchBody):
     quantity: Quantity | MISSING = MISSING
     remark: Remark | None = None
     status: OrderStatus | MISSING = MISSING
+
+    @field_validator("quantity", mode="wrap")
+    @classmethod
+    def update_quantity(cls, value, handler):
+        if bug_active("update_qty_unchecked") and type(value) is int and value <= 0:
+            return value
+        return handler(value)
+
+    @field_validator("status", mode="wrap")
+    @classmethod
+    def update_status(cls, value, handler):
+        if bug_active("status_unvalidated"):
+            if type(value) is int and value == 2:
+                return OrderStatus.cancelled
+            if isinstance(value, str):
+                return value
+        return handler(value)
