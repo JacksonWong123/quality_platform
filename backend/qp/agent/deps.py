@@ -19,7 +19,7 @@ class DraftResult(Model):
 
 
 class DraftBatch(DraftResult):
-    saved_keys: set[str] = set()
+    saved: dict[str, UUID] = {}
 
 
 @dataclass(kw_only=True)
