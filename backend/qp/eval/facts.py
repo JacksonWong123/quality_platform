@@ -19,6 +19,9 @@ class Fact:
     observed: bool = False
     prior: tuple = field(default=(), repr=False)
 
+    actor: str | None = None
+    response_status: int | None = None
+
     @classmethod
     def literal(cls, case):
         return cls(case.method, case.path, case.body, case.query)
@@ -77,6 +80,8 @@ class History:
             state,
             True,
             tuple(self.previous),
+            actor=account,
+            response_status=response["status"],
         )
         self.previous.append(fact)
         payload = response.get("body")

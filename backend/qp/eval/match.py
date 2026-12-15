@@ -23,11 +23,7 @@ def request_matches(pattern, fact):
         if not fact.observed:
             unknown = True
         else:
-            prior = [
-                request_matches(pattern.after, other)
-                for other in fact.prior
-                if other.path != fact.path or other.resource == fact.resource
-            ]
+            prior = [request_matches(pattern.after, other) for other in predecessors(pattern, fact)]
             if True not in prior:
                 if None not in prior:
                     return False
@@ -35,7 +31,18 @@ def request_matches(pattern, fact):
     return None if unknown else True
 
 
-def verdict(point, draft):
+def predecessors(pattern, fact):
+    for other in reversed(fact.prior):
+        if other.path == fact.path and other.resource != fact.resource:
+            continue
+        if pattern.different_actor and (
+            other.actor is None or fact.actor is None or other.actor == fact.actor
+        ):
+            continue
+        yield other
+
+
+def verdict(point, draft, fact=None):
     rules = draft.case.assertions
     statuses = {r.expected for r in rules if r.type == "status_eq"}
     if point.kind == "unspecified":
@@ -49,6 +56,22 @@ def verdict(point, draft):
     if statuses != {point.expect.status}:
         return "wrong_expectation"
     for path, value in point.expect.json_paths.items():
+        if isinstance(value, dict) and "$after_body" in value:
+            if fact is None or point.request.after is None:
+                return "unknown"
+            previous = next(
+                (
+                    f
+                    for f in predecessors(point.request, fact)
+                    if request_matches(point.request.after, f) is True
+                    and f.response_status is not None
+                    and 200 <= f.response_status < 300
+                ),
+                None,
+            )
+            if previous is None or not isinstance(previous.body, dict):
+                return "weak"
+            value = previous.body.get(value["$after_body"])
         if not any(
             r.type == "json_eq" and r.path == path and matches_value(value, r.expected)
             for r in rules
@@ -57,7 +80,7 @@ def verdict(point, draft):
     return "hit"
 
 
-def assess(task, drafts, seed, facts):
+def assess(task, drafts, seed, facts, seed_facts=None):
     matches = []
     hits = set()
     for draft in drafts:
@@ -67,7 +90,7 @@ def assess(task, drafts, seed, facts):
             matched = request_matches(point.request, fact)
             if matched is False:
                 continue
-            result = verdict(point, draft) if matched else "unknown"
+            result = verdict(point, draft, fact) if matched else "unknown"
             rows.append(
                 {"draft": draft.key, "point": point.id, "result": result, "basis": point.basis}
             )
@@ -78,7 +101,7 @@ def assess(task, drafts, seed, facts):
         for case in seed:
             if case.id == draft.target_case_id or not same_input(case, draft.case):
                 continue
-            old = facts.get(str(case.id))
+            old = (facts if seed_facts is None else seed_facts).get(str(case.id))
             if old and (old.auth, old.owner, old.email_state) != (
                 fact.auth,
                 fact.owner,

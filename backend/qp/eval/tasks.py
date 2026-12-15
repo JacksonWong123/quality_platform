@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import Field, JsonValue, field_validator, model_validator
+from pydantic import Field, JsonValue, PrivateAttr, field_validator, model_validator
 from ruamel.yaml import YAML
 
 from qp.agent.drafts import DraftSet, validate_drafts
@@ -101,6 +101,7 @@ class RequestPattern(Model):
     auth: Literal["none", "invalid", "valid", "deleted"] | None = None
     owner: Literal["self", "other"] | None = None
     email_state: Literal["new", "duplicate", "case_variant", "deleted"] | None = None
+    different_actor: bool = False
     after: "RequestPattern | None" = None
 
     @field_validator("body", "query")
@@ -137,6 +138,7 @@ class Point(Covered):
 
 
 class EvalTask(Model):
+    _source_bytes: bytes = PrivateAttr(default=b"")
     id: str = Field(pattern=r"^[a-z0-9-]{1,60}$")
     module: Literal["order", "account"]
     seed: Path
@@ -179,6 +181,7 @@ def load_tasks(directory):
     for path in sorted(Path(directory).glob("*.yaml")):
         try:
             task = EvalTask.model_validate(read_yaml(path))
+            task._source_bytes = path.read_bytes()
             task.seed = (path.parent / task.seed).resolve()
             tasks.append(task)
         except Exception as exc:
@@ -209,6 +212,6 @@ def check_tasks(tasks, bugs, fixture=FIXTURE):
         if errors or any("缺少上游变量" in w for w in warnings):
             raise ValueError(f"{task.id}: {errors + warnings}")
         facts = reference_facts(seed, drafts.drafts)
-        _, hits = assess(task, drafts.drafts, seed, facts)
+        _, hits = assess(task, drafts.drafts, seed, facts, reference_facts(seed, []))
         if missed := {p.id for p in task.points} - hits:
             raise ValueError(f"{task.id}: reference misses {sorted(missed)}")

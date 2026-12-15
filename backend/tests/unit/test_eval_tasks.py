@@ -25,3 +25,14 @@ def test_operators(spec, value, expected):
 def test_bad_operator():
     with pytest.raises(ValueError, match="regex"):
         RequestPattern(method="POST", path="/orders", body={"product": {"$regex": "["}})
+
+
+def test_ambiguous_and_missing_titles():
+    from qp.eval.tasks import TASKS, load_tasks
+
+    task = next(t for t in load_tasks(TASKS) if t.id == "order-qty-boundary")
+    seed = task.seed_cases()
+    anchor = next(c for c in seed if c.title == "删除后查单")
+    for cases in ([*seed, anchor], [c for c in seed if c != anchor]):
+        with pytest.raises(ValueError, match="anchor"):
+            task.reference_set(cases)
