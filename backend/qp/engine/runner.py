@@ -72,6 +72,7 @@ class RunResult(CaseOutcome):
 class RunSummary(Model):
     id: int
     module: str
+    module_id: int | None = None
     scope: Scope
     status: str
     base_url: str

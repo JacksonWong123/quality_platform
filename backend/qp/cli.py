@@ -10,13 +10,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from qp.config import Settings
-from qp.db.models import Endpoint, Module, Result, Run, Service
+from qp.db.models import Endpoint, Module, Service
 from qp.db.session import make_engine
-from qp.engine.runner import RunResult, RunSummary, run
+from qp.engine.runner import run
 from qp.io.cases_yaml import export_module, find_module, import_file
 from qp.io.openapi import sync_service
 from qp.output.console import github_summary, show_result, show_summary, totals
 from qp.output.junit import write_junit
+from qp.reports import load_run, recent_reports
 
 app = typer.Typer(
     no_args_is_help=True, help="数据驱动的 API 自动化测试工具。", pretty_exceptions_enable=False
@@ -186,18 +187,11 @@ app.add_typer(report_app, name="report")
 async def list_reports(factory, module, service, limit):
     async with factory() as s:
         row, _ = await find_module(s, module, service)
-        runs = await s.scalars(
-            select(Run)
-            .where(Run.module_id == row.id, Run.is_report.is_(True))
-            .order_by(Run.id.desc())
-            .limit(limit)
+    for report in await recent_reports(factory, row.id, limit):
+        typer.echo(
+            f"Run {report.id}  {report.started_at} UTC  {report.status}  "
+            f"{report.base_url}  {totals(report)}"
         )
-        for record in runs:
-            summary = RunSummary.from_run(record, row.name, [])
-            typer.echo(
-                f"Run {record.id}  {record.started_at} UTC  {record.status}  "
-                f"{record.base_url}  {totals(summary)}"
-            )
 
 
 @report_app.command("list")
@@ -212,24 +206,17 @@ def report_list(
 async def read_report(factory, run_id, module, service):
     if (run_id is None or service) and not module:
         raise ValueError("请指定 --module")
-    async with factory() as s:
-        query = select(Run, Module.name).join(Module)
-        if module:
+    module_id = None
+    if module:
+        async with factory() as s:
             row, _ = await find_module(s, module, service)
-            query = query.where(Run.module_id == row.id)
-        if run_id is None:
-            query = query.where(Run.is_report.is_(True)).order_by(Run.id.desc()).limit(1)
-        else:
-            query = query.where(Run.id == run_id)
-        pair = (await s.execute(query)).one_or_none()
-        if pair is None:
+            module_id = row.id
+    if run_id is None:
+        reports = await recent_reports(factory, module_id, 1)
+        if not reports:
             raise ValueError("运行记录不存在")
-        record, name = pair
-        rows = await s.scalars(
-            select(Result).where(Result.run_id == record.id).order_by(Result.position)
-        )
-        results = [RunResult.model_validate(r, from_attributes=True) for r in rows]
-        return RunSummary.from_run(record, name, results)
+        run_id = reports[0].id
+    return await load_run(factory, run_id, module_id)
 
 
 @report_app.command("show")

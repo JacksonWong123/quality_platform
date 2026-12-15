@@ -95,3 +95,15 @@ async def test_reports_use_saved_snapshot(invoke, tmp_path, respx_mock):
     assert "original" in await invoke("report", "show", single_id)
     await invoke("report", "show", single_id, "--module", "account", code=2)
     await invoke("report", "show", "--module", "account", code=2)
+
+
+async def test_report_queries(session_factory, invoke, respx_mock, tmp_path):
+    from qp.io.cases_yaml import find_module
+    from qp.reports import load_run, recent_reports
+
+    await add_shop(invoke)
+    await invoke("run", "--module", "order")
+    async with session_factory() as s:
+        row, _ = await find_module(s, "order", "shop")
+    reports = await recent_reports(session_factory, row.id, 1)
+    assert (await load_run(session_factory, reports[0].id)).module_id == row.id
