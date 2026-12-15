@@ -1,0 +1,27 @@
+from qp.engine.models import CaseSpec
+from qp.eval.facts import History
+
+
+def test_lifecycle_and_missing_resource():
+    history = History()
+
+    def observe(method, path, url, token=None, status=200, data=None):
+        case = CaseSpec(
+            title="case", method=method, path=path, path_params={"id": 1} if "{id}" in path else {}
+        )
+        request = {
+            "url": "http://sut" + url,
+            "headers": {"Authorization": "Bearer " + token} if token else {},
+        }
+        return history.observe(case, request, {"status": status, "body": {"data": data}})
+
+    observe("POST", "/auth/login", "/auth/login", data={"account_id": 1, "access_token": "a"})
+    observe("POST", "/auth/login", "/auth/login", data={"account_id": 2, "access_token": "b"})
+    observe("POST", "/orders", "/orders", "a", 201, {"account_id": 1, "id": 4})
+    assert observe("GET", "/orders/{id}", "/orders/4", "b").owner == "other"
+    assert observe("GET", "/orders/{id}", "/orders/4", "a").owner == "self"
+    assert observe("GET", "/orders/{id}", "/orders/999", "a", 404).owner is None
+    assert observe("GET", "/orders", "/orders", "absent", 401).auth == "invalid"
+    assert observe("DELETE", "/accounts/{id}", "/accounts/1", "a", 204).auth == "valid"
+    assert observe("GET", "/orders", "/orders", "a", 401).auth == "deleted"
+    assert observe("GET", "/orders", "/orders", None, 401).auth == "none"

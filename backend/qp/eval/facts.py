@@ -1,0 +1,159 @@
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+from qp.agent.drafts import plan_order
+from qp.engine.http import build_request
+from qp.engine.models import CaseSpec
+
+
+@dataclass
+class Fact:
+    method: str
+    path: str
+    body: object
+    query: dict
+    auth: str | None = None
+    owner: str | None = None
+    resource: str | None = None
+    email_state: str | None = None
+    observed: bool = False
+    prior: tuple = field(default=(), repr=False)
+
+    @classmethod
+    def literal(cls, case):
+        return cls(case.method, case.path, case.body, case.query)
+
+
+class History:
+    def __init__(self):
+        self.tokens = {}
+        self.deleted = set()
+        self.accounts = set()
+        self.orders = {}
+        self.emails = {}
+        self.previous = []
+
+    def observe(self, case, request, response):
+        if response is None:
+            return Fact.literal(case)
+        headers = {k.lower(): v for k, v in request["headers"].items()}
+        auth_header = headers.get("authorization")
+        scheme, _, credential = (auth_header or "").partition(" ")
+        account = self.tokens.get(credential) if scheme.lower() == "bearer" else None
+        auth = "none" if not auth_header else "invalid"
+        if account is not None:
+            auth = "deleted" if account in self.deleted else "valid"
+        resource = urlsplit(request["url"]).path.rsplit("/", 1)[-1] if "{id}" in case.path else None
+        owner_id = None
+        if case.path == "/accounts/{id}" and resource in self.accounts:
+            owner_id = resource
+        elif case.path == "/orders/{id}":
+            owner_id = self.orders.get(resource)
+        owner = (
+            None
+            if account is None or owner_id is None
+            else ("self" if owner_id == account else "other")
+        )
+        body = request.get("body")
+        email = body.get("email") if isinstance(body, dict) else None
+        state = None
+        if isinstance(email, str):
+            existing = self.emails.get(email.lower())
+            state = "new"
+            if existing:
+                original, identifier = existing
+                if identifier in self.deleted:
+                    state = "deleted"
+                else:
+                    state = "duplicate" if original == email else "case_variant"
+        fact = Fact(
+            case.method,
+            case.path,
+            body,
+            request.get("query", {}),
+            auth,
+            owner,
+            resource,
+            state,
+            True,
+            tuple(self.previous),
+        )
+        self.previous.append(fact)
+        payload = response.get("body")
+        data = payload.get("data") if isinstance(payload, dict) else None
+        op = case.method, case.path, response["status"]
+        if isinstance(data, dict):
+            if (
+                op == ("POST", "/auth/login", 200)
+                and "access_token" in data
+                and "account_id" in data
+            ):
+                self.tokens[data["access_token"]] = str(data["account_id"])
+                self.accounts.add(str(data["account_id"]))
+            elif op == ("POST", "/accounts", 201) and "id" in data and isinstance(email, str):
+                self.accounts.add(str(data["id"]))
+                self.emails[email.lower()] = (email, str(data["id"]))
+            elif op == ("POST", "/orders", 201) and {"id", "account_id"} <= data.keys():
+                self.orders[str(data["id"])] = str(data["account_id"])
+        if op == ("DELETE", "/accounts/{id}", 204):
+            self.deleted.add(resource)
+        elif op == ("DELETE", "/orders/{id}", 204):
+            self.orders.pop(resource, None)
+        return fact
+
+
+def execution_facts(results):
+    history = History()
+    return {
+        r.case_id: history.observe(
+            CaseSpec.model_validate(r.case_snapshot),
+            r.request,
+            r.response if r.status in ("pass", "fail") else None,
+        )
+        for r in results
+    }
+
+
+def reference_facts(seed, drafts):
+    """Statically follow setup and extraction declarations during offline task validation."""
+    cases = {str(c.id): c for c in seed}
+    order = plan_order(cases, drafts)
+    cases.update({str(d.target_case_id or d.key): d.case for d in drafts})
+    history = History()
+    variables = {"run_id": "offline123"}
+    facts = {}
+    for position, identifier in enumerate(order, 1):
+        case = cases[identifier]
+        request, rules, missing = build_request(case, "http://offline", {}, variables)
+        if missing:
+            facts[identifier] = Fact.literal(case)
+            continue
+        status = next((r.expected for r in rules if r.type == "status_eq"), 0)
+        data = {}
+        email = (
+            (request["body"] or {}).get("email", "") if isinstance(request["body"], dict) else ""
+        )
+        if case.method == "POST" and status in (200, 201):
+            if case.path == "/accounts":
+                data = {"id": position, "email": email}
+            elif case.path == "/auth/login":
+                data = {
+                    "access_token": f"token-{position}",
+                    "account_id": history.emails.get(email.lower(), ("", position))[1],
+                }
+            elif case.path == "/orders":
+                header = next(
+                    (v for k, v in request["headers"].items() if k.lower() == "authorization"), ""
+                )
+                data = {
+                    "id": position,
+                    "account_id": history.tokens.get(header.removeprefix("Bearer ")),
+                }
+        facts[identifier] = history.observe(
+            case, request, {"status": status, "body": {"data": data}}
+        )
+        for extract in case.extract:
+            field_name = extract.path.removeprefix("data.")
+            if field_name in data:
+                variables[extract.var] = data[field_name]
+    return facts

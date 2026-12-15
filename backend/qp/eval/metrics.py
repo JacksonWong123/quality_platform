@@ -1,0 +1,62 @@
+from collections import Counter, defaultdict
+
+
+def detected(clean, mutant):
+    return sorted(
+        key for key, status in clean.items() if status == "pass" and mutant.get(key) == "fail"
+    )
+
+
+def draft_metrics(case_ids, clean, ordinary, matches):
+    statuses = Counter(clean.get(case_id) for case_id in case_ids.values())
+    duplicates = {row["draft"] for row in matches if row["result"] == "duplicate"}
+    return {
+        "drafts": len(case_ids),
+        "non_prerequisite": len(ordinary),
+        "executable": statuses["pass"] + statuses["fail"],
+        "false_positives": statuses["fail"],
+        "duplicates": len(duplicates & ordinary),
+    }
+
+
+def aggregate(samples):
+    counts = Counter()
+    stable = defaultdict(list)
+    for s in samples:
+        counts.update(s["metrics"])
+        counts["broken"] += len(s["broken"])
+        counts["requests"] += s["usage"].get("requests", 0)
+        counts["tokens"] += sum(s["usage"].get(k, 0) for k in ("input_tokens", "output_tokens"))
+        for point, kind in s["points"].items():
+            counts[kind] += 1
+            hit = point in s["hits"]
+            counts[kind + "_hit"] += hit
+            stable[s["task"], point].append(hit)
+            if kind == "unspecified" and any(
+                m["point"] == point and m["result"] != "unknown" for m in s["matches"]
+            ):
+                counts["unspecified_seen"] += 1
+    counts["stable"] = sum(all(v) for v in stable.values())
+    counts["points"] = len(stable)
+    return counts
+
+
+def matrix(bugs, samples, baselines, model):
+    rows = {}
+    groups = defaultdict(list)
+    for sample in samples:
+        groups[sample["repeat"]].append(sample)
+    for bug in bugs:
+        seed = any(s["detections"].get(bug) for s in baselines)
+        count = sum(any(s["detections"].get(bug) for s in group) for group in groups.values())
+        rows[bug] = {
+            "seed": seed,
+            "hits": count,
+            "repeats": len(groups),
+            "reference": count if model == "reference" else None,
+            "added": bool(count and not seed),
+            "off_target": sorted(
+                {s["task"] for s in samples if s["detections"].get(bug) and bug not in s["targets"]}
+            ),
+        }
+    return rows
