@@ -32,3 +32,13 @@ async def test_password_hash_survives_iteration_change():
     encoded = await hash_password("password", 1000)
     assert await verify_password("password", encoded)
     assert not await verify_password("wrong", encoded)
+
+
+async def test_legacy_password_hash():
+    import hashlib
+
+    from sut.security import verify_password
+
+    salt = bytes.fromhex("0123456789abcdef" * 4)
+    digest = hashlib.pbkdf2_hmac("sha256", b"legacy-password", salt, 600_000)
+    assert await verify_password("legacy-password", f"{salt.hex()}:{digest.hex()}")

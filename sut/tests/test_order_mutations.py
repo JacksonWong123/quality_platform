@@ -56,3 +56,19 @@ async def test_order_lifecycle(client, app, account_with_token, enabled):
     assert persisted == ("created" if enabled == "patch_not_saved" else "cancelled")
     deleted = await client.delete(path, headers=headers)
     assert deleted.status_code == (409 if enabled == "cancelled_undeletable" else 204)
+
+
+def test_registered_switches_have_behavior_cases():
+    from sut.bugs import KNOWN_BUGS
+
+    registration = {
+        "email_case_sensitive",
+        "email_unvalidated",
+        "reregister_deleted_email",
+        "dup_email",
+        "sqli_email",
+    }
+    lifecycle = {"reject_99", "patch_not_saved", "cancelled_undeletable", "sqli_product"}
+    assert KNOWN_BUGS == registration | lifecycle | {
+        name for name, _, _ in CREATE_ROWS + PATCH_ROWS
+    }
