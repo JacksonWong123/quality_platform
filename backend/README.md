@@ -122,3 +122,24 @@ uv run qp chat --service shop --module order --transcript /tmp/order-chat.json
 **2026-12-15 真实模型演示**　使用 `deepseek-flash` 和原始 12 条订单用例。独立运行 `qp draft` 得到 7 条草稿。聊天中输入「补测 quantity 的边界值」后，首批 11 条草稿也涵盖了类型校验、PATCH 和清理场景。拒绝该批后库中仍有 12 条用例。明确限定为 POST /orders 的 0、99、100 三个整数边界后，第二批恰好 3 条，审批后插入「删除后查单」与「删除账号」之间。模型正确指出 quantity=1 已有覆盖，以及软删除账号会保留已有订单。
 
 正常模式报告 2 为 15/15 通过。在相同地址开启 `reject_99` 后，聊天助手运行同一模块，报告 3 为 14/15 通过。助手在运行后调用了 `compare_reports`，回答「通过率为什么下降」时复用了该结果。明确要求重新比较报告 2 和 3 后，助手再次调用工具。两次解读均与 `qp report diff 2 3 --module order` 一致，唯一下降来自 quantity=99 的 `status_eq`，预期 201，实际 400。
+
+## AI 助手评测
+
+在仓库根目录执行 `docker compose up -d --wait --build mysql sut`，然后进入 `backend/`。评测会为每个任务分别创建种子工作区和样本工作区，向同一份 OpenAPI 同步各自的服务。每种配置重启一次 SUT，每条用例通过 HTTP 执行。结果来自执行器记录的请求、响应和断言。
+
+```sh
+uv run qp eval check
+uv run qp eval run --model reference --only order-qty-boundary --repeat 1 --bugs reject_99,accept_100,create_qty_zero_ok
+uv run qp eval run --model reference --repeat 1 --out ../evals/results/reference
+uv run qp eval run --model deepseek-flash --only order-qty-boundary,account-email --repeat 1
+uv run qp eval report ../evals/results/reference
+uv run qp eval review ../evals/results/reference
+uv run qp eval audit ../evals/results/reference --n 20 --seed 123
+uv run qp eval compare ../evals/results/reference ../evals/results/comparison
+```
+
+`QP_EVAL_DATABASE_URL` 默认连接本地 MySQL 的 `qp_eval`，启动时迁移，`--fresh` 清空该评测库的平台数据。已有 MySQL 数据卷需要具备仓库初始化 SQL 中的 `qp_eval` 库及授权。`--sut external --bugs none` 可对正在运行的无缺陷练习 SUT 做覆盖评测。真实模型使用阶段 2 的模型配置。评测期间应独占 SUT。
+
+任务 YAML 中的 `seed` 相对任务文件解析。`points` 定义待覆盖请求，`covered` 记录已有覆盖，`reference` 保存用于自检的 CaseDraft 列表。标题锚点 `@title:标题` 在各工作区解析为新的 UUID。文档写明的场景用 `documented`，可推断的场景用 `implied`，待确认场景用 `unspecified` 并列出允许的状态无关断言。参考答案和模型输出使用同一匹配器。
+
+每次运行在 `evals/results/` 下生成清单、逐样本 JSONL、种子结果、轨迹和 Markdown 报告。人工复核写入 `evals/labels.yaml`，选定的结果可复制到 `evals/baselines/`。报告的检出矩阵只计同一条用例在无缺陷配置通过、切换开关后断言失败的记录。目录中 `implemented: false` 的条目保留为未运行，完整参考验收对此返回 1。参数、服务或数据库错误返回 2。
