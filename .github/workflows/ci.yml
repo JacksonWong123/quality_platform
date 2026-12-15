@@ -50,3 +50,121 @@ jobs:
       - name: Remove CI containers and data
         if: always()
         run: docker compose down -v
+
+  backend-test:
+    runs-on: ubuntu-latest
+    env:
+      QP_TEST_DATABASE_URL: mysql+asyncmy://qp:qp@127.0.0.1:3306/qp_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.7"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install backend
+        working-directory: backend
+        run: uv sync --frozen
+      - name: Start MySQL
+        run: docker compose up -d --wait mysql
+      - name: Check and test the backend
+        working-directory: backend
+        run: |
+          uv run --frozen ruff check . ../ci/check_canary.py
+          uv run --frozen ruff format --check . ../ci/check_canary.py
+          uv run --frozen pytest
+      - name: Collect service logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Remove CI containers and data
+        if: always()
+        run: docker compose down -v
+
+  regression:
+    runs-on: ubuntu-latest
+    env:
+      QP_DATABASE_URL: mysql+asyncmy://qp:qp@127.0.0.1:3306/qp
+      QP_TEST_DATABASE_URL: mysql+asyncmy://qp:qp@127.0.0.1:3306/qp_test
+      QP_E2E_SUT_URL: http://127.0.0.1:8001
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.7"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install backend
+        working-directory: backend
+        run: uv sync --frozen
+      - name: Start the shop
+        run: docker compose up -d --wait --build mysql sut
+      - name: Migrate and synchronize the shop API
+        working-directory: backend
+        run: |
+          uv run --frozen alembic upgrade head
+          uv run --frozen qp service add --name shop --base-url http://127.0.0.1:8001 --openapi-url http://127.0.0.1:8001/openapi.json
+      - name: Import regression cases
+        working-directory: backend
+        run: uv run --frozen qp import ../cases/account.yaml ../cases/order.yaml ../ci/canary.yaml --no-write-back
+      - name: Run regression modules
+        working-directory: backend
+        run: |
+          result=0
+          for module in account order canary; do
+            uv run --frozen qp run --module "$module" --junit "reports/$module.xml" || result=1
+          done
+          exit "$result"
+      - name: Test live CLI workflows
+        working-directory: backend
+        run: uv run --frozen pytest -m e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-junit
+          path: backend/reports/*.xml
+      - name: Collect service logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Remove CI containers and data
+        if: always()
+        run: docker compose down -v
+
+  bug-canary:
+    runs-on: ubuntu-latest
+    env:
+      QP_DATABASE_URL: mysql+asyncmy://qp:qp@127.0.0.1:3306/qp
+      SUT_BUGS: reject_99
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.7"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install backend
+        working-directory: backend
+        run: uv sync --frozen
+      - name: Start the shop with the quantity fault
+        run: docker compose up -d --wait --build mysql sut
+      - name: Migrate and synchronize the shop API
+        working-directory: backend
+        run: |
+          uv run --frozen alembic upgrade head
+          uv run --frozen qp service add --name shop --base-url http://127.0.0.1:8001 --openapi-url http://127.0.0.1:8001/openapi.json
+      - name: Verify the expected failure
+        working-directory: backend
+        run: |
+          uv run --frozen qp import ../ci/canary.yaml --no-write-back
+          code=0
+          uv run --frozen qp run --module canary --junit canary.xml || code=$?
+          test "$code" -eq 1
+          uv run --frozen python ../ci/check_canary.py canary.xml
+      - name: Collect service logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Remove CI containers and data
+        if: always()
+        run: docker compose down -v
