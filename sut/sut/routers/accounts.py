@@ -1,13 +1,15 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from sut.bugs import bug_enabled
+from sut.bugs import bug_active, bug_enabled
 from sut.db import Session
 from sut.errors import TOKEN_ERRORS, ApiError
 from sut.models import Account, utc_now
 from sut.schemas import AccountCreate, AccountPatch, AccountView, DataResponse, ErrorResponse
-from sut.security import CurrentAccount, hash_password, verify_password
+from sut.security import account_for, hash_password, verify_password
 
 router = APIRouter(tags=["account"])
 ACCOUNT_ERRORS = {
@@ -61,17 +63,29 @@ async def register(body: AccountCreate, request: Request, session: Session):
     return {"data": account}
 
 
-def require_self(id: int, account: Account):
-    if id != account.id:
-        raise ApiError(404, "account_not_found", "Account not found")
+async def target_account(session: Session, id: int, account: Account, others: str) -> Account:
+    """The account named in the path: the caller, or anyone while the switch others is on."""
+    if id == account.id:
+        return account
+    if bug_active(others):
+        target = await session.scalar(
+            select(Account).where(Account.id == id, Account.deleted_at.is_(None)).with_for_update()
+        )
+        if target is not None:
+            return target
+    raise ApiError(404, "account_not_found", "Account not found")
 
 
 @router.patch("/accounts/{id}", responses=ACCOUNT_ERRORS, response_model=DataResponse[AccountView])
 async def update_account(
-    id: int, body: AccountPatch, request: Request, account: CurrentAccount, session: Session
+    id: int,
+    body: AccountPatch,
+    request: Request,
+    caller: Annotated[Account, account_for("deleted_token_patch_account")],
+    session: Session,
 ):
     """Update one or more fields. Send a null nickname to clear it."""
-    require_self(id, account)
+    account = await target_account(session, id, caller, "patch_other_account")
     if "nickname" in body.model_fields_set:
         account.nickname = body.nickname
     if "password" in body.model_fields_set:
@@ -83,8 +97,12 @@ async def update_account(
 
 
 @router.delete("/accounts/{id}", responses=ACCOUNT_ERRORS, status_code=204)
-async def delete_account(id: int, account: CurrentAccount, session: Session):
+async def delete_account(
+    id: int,
+    caller: Annotated[Account, account_for("deleted_token_delete_account")],
+    session: Session,
+):
     """Soft-delete the account and revoke all of its tokens. Existing orders are retained."""
-    require_self(id, account)
+    account = await target_account(session, id, caller, "delete_other_account")
     account.deleted_at = utc_now()
     await session.commit()

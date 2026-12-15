@@ -59,6 +59,8 @@ async def test_order_lifecycle(client, app, account_with_token, enabled):
 
 
 def test_registered_switches_have_behavior_cases():
+    from test_access_mutations import ACCESS_ROWS
+
     from sut.bugs import KNOWN_BUGS
 
     registration = {
@@ -69,6 +71,6 @@ def test_registered_switches_have_behavior_cases():
         "sqli_email",
     }
     lifecycle = {"reject_99", "patch_not_saved", "cancelled_undeletable", "sqli_product"}
-    assert KNOWN_BUGS == registration | lifecycle | {
-        name for name, _, _ in CREATE_ROWS + PATCH_ROWS
-    }
+    validation = {name for name, _, _ in CREATE_ROWS + PATCH_ROWS}
+    access = {name for name, *_ in ACCESS_ROWS}
+    assert KNOWN_BUGS == registration | lifecycle | validation | access

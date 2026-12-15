@@ -27,6 +27,24 @@ BUGS = {
     "sqli_email": BugInfo(("POST /accounts",), "含单引号的合法 email 返回 500"),
     "sqli_product": BugInfo(("POST /orders",), "含单引号的商品名返回 500"),
     "reject_99": BugInfo(("POST /orders", "PATCH /orders/{id}"), "拒绝 quantity=99"),
+    "login_deleted": BugInfo(("POST /auth/login",), "已软删除的账号仍能登录"),
+    "deleted_token_patch_account": BugInfo(
+        ("PATCH /accounts/{id}",), "已删除账号的旧 token 仍能修改账号"
+    ),
+    "patch_other_account": BugInfo(("PATCH /accounts/{id}",), "能修改他人账号"),
+    "deleted_token_delete_account": BugInfo(
+        ("DELETE /accounts/{id}",), "旧 token 能再删一次，返回 204"
+    ),
+    "delete_other_account": BugInfo(("DELETE /accounts/{id}",), "能删除他人账号"),
+    "deleted_token_create_order": BugInfo(("POST /orders",), "旧 token 仍能下单"),
+    "list_leak": BugInfo(("GET /orders",), "列表混入 1–2 条他人的订单，total 也跟着增加"),
+    "deleted_token_get_order": BugInfo(("GET /orders/{id}",), "旧 token 仍能查单"),
+    "read_others_order": BugInfo(("GET /orders/{id}",), "返回他人的订单，状态码 200"),
+    "deleted_token_patch_order": BugInfo(("PATCH /orders/{id}",), "旧 token 仍能改单"),
+    "patch_others_order": BugInfo(("PATCH /orders/{id}",), "能修改他人的订单"),
+    "auth_bypass_patch": BugInfo(("PATCH /orders/{id}",), "不带 token 也能修改（不检查订单归属）"),
+    "delete_others_order": BugInfo(("DELETE /orders/{id}",), "能删除他人的订单"),
+    "deleted_token_delete_order": BugInfo(("DELETE /orders/{id}",), "旧 token 仍能删单"),
 }
 KNOWN_BUGS = frozenset(BUGS)
 _active = ContextVar("active_bugs", default=frozenset())
