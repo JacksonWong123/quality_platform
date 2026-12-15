@@ -9,12 +9,14 @@ import typer
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from qp.agent.compare import module_diff
 from qp.config import Settings
 from qp.db.models import Endpoint, Module, Service
 from qp.db.session import make_engine
 from qp.engine.runner import run
 from qp.io.cases_yaml import export_module, find_module, import_file
 from qp.io.openapi import sync_service
+from qp.output.assistant import show_diff
 from qp.output.console import github_summary, show_result, show_summary, totals
 from qp.output.junit import write_junit
 from qp.reports import load_run, recent_reports
@@ -229,3 +231,18 @@ def report_show(
     for result in summary.results:
         show_result(result)
     show_summary(summary)
+
+
+@report_app.command("diff")
+def report_diff(
+    module: Annotated[str, Option()],
+    a: Annotated[int | None, typer.Argument()] = None,
+    b: Annotated[int | None, typer.Argument()] = None,
+    service: str | None = None,
+):
+    async def action(factory):
+        async with factory() as s:
+            row, _ = await find_module(s, module, service)
+        show_diff(await module_diff(factory, row.id, a, b))
+
+    dispatch(action)

@@ -107,3 +107,12 @@ async def test_report_queries(session_factory, invoke, respx_mock, tmp_path):
         row, _ = await find_module(s, "order", "shop")
     reports = await recent_reports(session_factory, row.id, 1)
     assert (await load_run(session_factory, reports[0].id)).module_id == row.id
+
+
+async def test_report_diff(invoke):
+    await add_shop(invoke)
+    await invoke("run", "--module", "order")
+    await invoke("report", "diff", "--module", "order", code=2)
+    await invoke("run", "--module", "order")
+    assert "+0.00" in await invoke("report", "diff", "--module", "order")
+    await invoke("report", "diff", "42", "--module", "order", code=2)
