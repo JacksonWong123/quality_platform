@@ -19,6 +19,7 @@ from qp.config import Settings
 from qp.db.models import Endpoint, Module, Service
 from qp.db.session import make_engine
 from qp.engine.runner import run
+from qp.eval.cli import app as eval_app
 from qp.io.cases_yaml import export_module, find_module, import_file
 from qp.io.openapi import sync_service
 from qp.output.assistant import chat_loop, show_diff, show_drafts
@@ -30,6 +31,7 @@ app = typer.Typer(
     no_args_is_help=True, help="数据驱动的 API 自动化测试工具。", pretty_exceptions_enable=False
 )
 service_app = typer.Typer(no_args_is_help=True)
+app.add_typer(eval_app, name="eval")
 app.add_typer(service_app, name="service")
 
 
