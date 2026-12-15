@@ -1,0 +1,95 @@
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from qp.agent.drafts import CaseDraft, DraftSet, plan_order, validate_drafts
+from qp.engine.models import CaseSpec
+
+
+def draft(key="d1", **changes):
+    return CaseDraft.model_validate(
+        {
+            "key": key,
+            "action": "create",
+            "coverage": "query",
+            "basis": "GET /orders",
+            "case": {"title": key, "method": "GET", "path": "/orders"},
+            **changes,
+        }
+    )
+
+
+def batch(*drafts):
+    return DraftSet(summary="order", covered=[], drafts=list(drafts))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"action": "update"},
+        {"target_case_id": uuid4()},
+        {"action": "update", "target_case_id": uuid4(), "insert_after": "d2"},
+        {"case": {"id": uuid4(), "title": "x", "method": "GET", "path": "/orders"}},
+        {"needs_confirmation": True},
+    ],
+)
+def test_constraints(changes):
+    with pytest.raises(ValidationError):
+        draft(**changes)
+
+
+def test_order():
+    drafts = [
+        draft("a", insert_after="one"),
+        draft("b", insert_after="a"),
+        draft("c", insert_after="one"),
+        draft("d"),
+    ]
+    assert plan_order(["one", "two"], drafts, None) == ["one", "a", "b", "c", "two", "d"]
+    assert plan_order(["one", "two"], drafts, ["b", "c"]) == ["one", "b", "c", "two"]
+    for invalid in (
+        [draft(insert_after="unknown")],
+        [draft("a", insert_after="b"), draft("b")],
+        [draft("a", insert_after="b"), draft("b", insert_after="a")],
+    ):
+        with pytest.raises(ValueError):
+            plan_order([], invalid, None)
+
+
+def test_errors():
+    for drafts, endpoints in [
+        ([draft(), draft()], {("GET", "/orders")}),
+        ([draft(action="update", target_case_id=uuid4())], {("GET", "/orders")}),
+        ([draft(insert_after="later")], {("GET", "/orders")}),
+        ([draft()], set()),
+    ]:
+        assert validate_drafts(batch(*drafts), [], endpoints)[0]
+
+
+def test_warnings_respect_final_order():
+    first = CaseSpec(
+        id=uuid4(),
+        title="first",
+        method="GET",
+        path="/orders",
+        extract=[{"var": "id", "path": "id"}],
+    )
+    later = CaseSpec(
+        id=uuid4(), title="later", method="GET", path="/orders", query={"id": "{{id}}"}
+    )
+    new = draft("new", insert_after=str(first.id), case=first.model_dump(exclude={"id"}))
+    consumer = draft(
+        "use",
+        insert_after="new",
+        case={
+            "title": "consumer",
+            "method": "GET",
+            "path": "/orders",
+            "query": {"ids": ["{{id}}", "{{missing}}"]},
+        },
+    )
+    errors, warnings = validate_drafts(batch(new, consumer), [first, later], {("GET", "/orders")})
+    assert not errors
+    assert len(warnings) == 3
+    assert all(any(term in w for w in warnings) for term in ("重复", "missing", "覆盖"))

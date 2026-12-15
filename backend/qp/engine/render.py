@@ -32,3 +32,8 @@ def render(value, variables: dict):
         return node
 
     return visit(value), missing
+
+
+def placeholders(value) -> set[str]:
+    """Collect the variable names that the engine would try to render."""
+    return render(value, {})[1]
