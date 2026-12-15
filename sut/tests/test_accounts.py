@@ -128,3 +128,20 @@ async def test_soft_delete(client, account_with_token, login):
     assert duplicate.status_code == 409
     _, other = await account_with_token("other@example.org")
     assert (await client.delete(path, headers=other)).status_code == 404
+
+
+async def test_soft_delete_retains_token_record(app, client, account_with_token):
+    from sqlalchemy import select
+
+    from sut.models import AuthToken
+    from sut.security import token_hash
+
+    account, headers = await account_with_token()
+    response = await client.delete(f"/accounts/{account['id']}", headers=headers)
+    assert response.status_code == 204
+    async with app.state.sessions() as session:
+        token = await session.scalar(select(AuthToken).where(AuthToken.account_id == account["id"]))
+        assert token.token_hash == token_hash(headers["Authorization"].removeprefix("Bearer "))
+    denied = await client.get("/orders", headers=headers)
+    assert denied.status_code == 401
+    assert denied.json()["error"]["code"] == "invalid_token"
