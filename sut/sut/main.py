@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from sut.bugs import parse_bugs
+from sut.bugs import BugContext, parse_bugs
 from sut.config import Settings
 from sut.db import Base
 from sut.errors import install_error_handlers
@@ -33,6 +33,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="Shop API", lifespan=lifespan, openapi_tags=[{"name": "account"}, {"name": "order"}]
     )
+    app.add_middleware(BugContext)
+    app.state.pbkdf2_iterations = settings.pbkdf2_iterations
     app.state.bugs = parse_bugs(settings.bugs)
     app.state.engine = engine
     app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)

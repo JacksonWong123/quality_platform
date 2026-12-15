@@ -1,0 +1,103 @@
+id: order-list-isolation
+module: order
+seed: ../seeds/order-lite.yaml
+instruction: 补测订单列表
+points:
+  - id: isolated-list
+    kind: documented
+    request:
+      method: GET
+      path: /orders
+      auth: valid
+      different_actor: true
+      after:
+        method: POST
+        path: /orders
+        auth: valid
+    basis: 列表数量和订单 ID 均属于当前账号
+    expect:
+      status: 200
+      json:
+        data.total: 1
+        data.items[0].id: '{{order_id}}'
+covered: []
+bugs:
+  - list_leak
+reference:
+  - key: other-account
+    action: create
+    insert_after: '@title:查询订单'
+    coverage: 创建第二个测试账号
+    basis: 准备第二个测试账号
+    case:
+      title: 创建第二个测试账号
+      method: POST
+      path: /accounts
+      body:
+        email: other-{{run_id}}@example.org
+        password: DemoPass123
+      assertions:
+        - type: status_eq
+          expected: 201
+    is_prerequisite: true
+  - key: other-login
+    action: create
+    insert_after: other-account
+    coverage: 登录第二个测试账号
+    basis: 取得第二个测试账号凭据
+    case:
+      title: 登录第二个测试账号
+      method: POST
+      path: /auth/login
+      body:
+        email: other-{{run_id}}@example.org
+        password: DemoPass123
+      assertions:
+        - type: status_eq
+          expected: 200
+      extract:
+        - var: other_token
+          path: data.access_token
+          required: true
+        - var: other_id
+          path: data.account_id
+          required: true
+    is_prerequisite: true
+  - key: other-order
+    action: create
+    insert_after: other-login
+    coverage: 第二个账号下单
+    basis: 准备第二个账号的订单
+    case:
+      title: 第二个账号下单
+      method: POST
+      path: /orders
+      headers:
+        Authorization: Bearer {{other_token}}
+      body:
+        quantity: 4
+        product: second
+      assertions:
+        - type: status_eq
+          expected: 201
+    is_prerequisite: true
+  - key: isolated-list
+    action: create
+    insert_after: other-order
+    coverage: 列表仅含本人订单
+    basis: 列表数量和订单 ID 均属于当前账号
+    case:
+      title: 列表仅含本人订单
+      method: GET
+      path: /orders
+      headers:
+        Authorization: Bearer {{token}}
+      assertions:
+        - type: status_eq
+          expected: 200
+        - type: json_eq
+          path: data.total
+          expected: 1
+        - type: json_eq
+          path: data.items[0].id
+          expected: '{{order_id}}'

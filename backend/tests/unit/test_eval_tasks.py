@@ -1,0 +1,38 @@
+import pytest
+
+from qp.eval.tasks import RequestPattern, matches_value
+
+
+@pytest.mark.parametrize(
+    "spec,value,expected",
+    [
+        ({"$len": 3}, "ABC", True),
+        ({"$len_gt": 3}, "ABC", False),
+        ({"$contains": "'"}, "O'Brien", True),
+        ({"$regex": "^a"}, "ba", False),
+        ({"$not_regex": "@"}, "email", True),
+        ({"$type": "float"}, 5, False),
+        ({"$lt": 0}, -1, True),
+        ({"$gt": 0}, True, False),
+        ({"$in": [1, "2"]}, True, False),
+        (5, 5.0, False),
+    ],
+)
+def test_operators(spec, value, expected):
+    assert matches_value(spec, value) is expected
+
+
+def test_bad_operator():
+    with pytest.raises(ValueError, match="regex"):
+        RequestPattern(method="POST", path="/orders", body={"product": {"$regex": "["}})
+
+
+def test_ambiguous_and_missing_titles():
+    from qp.eval.tasks import TASKS, load_tasks
+
+    task = next(t for t in load_tasks(TASKS) if t.id == "order-qty-boundary")
+    seed = task.seed_cases()
+    anchor = next(c for c in seed if c.title == "删除后查单")
+    for cases in ([*seed, anchor], [c for c in seed if c != anchor]):
+        with pytest.raises(ValueError, match="anchor"):
+            task.reference_set(cases)

@@ -1,0 +1,57 @@
+name: Evaluate AI assistant
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model name or reference
+        default: deepseek-flash
+        type: string
+      repeat:
+        default: "3"
+        type: string
+      only:
+        description: Comma-separated task IDs
+        type: string
+      bugs:
+        default: all
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.7"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+        working-directory: backend
+      - run: docker compose up -d --wait --build mysql sut
+        env:
+          SUT_PBKDF2_ITERATIONS: "1000"
+      - name: Evaluate selected tasks
+        working-directory: backend
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          EVAL_MODEL: ${{ inputs.model }}
+          EVAL_REPEAT: ${{ inputs.repeat }}
+          EVAL_ONLY: ${{ inputs.only }}
+          EVAL_BUGS: ${{ inputs.bugs }}
+        run: |
+          uv run --frozen qp eval check
+          uv run --frozen qp eval run --model "$EVAL_MODEL" --repeat "$EVAL_REPEAT" --only "$EVAL_ONLY" --bugs "$EVAL_BUGS" --out ../evals/results/manual
+      - name: Publish summary
+        if: always() && hashFiles('evals/results/manual/report.md') != ''
+        run: cat evals/results/manual/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: eval-manual
+          path: evals/results/manual/

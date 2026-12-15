@@ -2,6 +2,7 @@
 ## API
 ### create account
 - create a soft-deleted account
+- register the same email with different letter casing
 - Invalid characters in email
 - sql injection in email
 ### update account

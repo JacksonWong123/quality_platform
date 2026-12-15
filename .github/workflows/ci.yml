@@ -168,3 +168,33 @@ jobs:
       - name: Remove CI containers and data
         if: always()
         run: docker compose down -v
+
+  eval-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.7"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+        working-directory: backend
+      - run: docker compose up -d --wait --build mysql sut
+        env:
+          SUT_PBKDF2_ITERATIONS: "1000"
+      - name: Verify the reference corpus against the shop
+        working-directory: backend
+        run: |
+          uv run --frozen qp eval check
+          uv run --frozen qp eval run --model reference --repeat 1 --out ../evals/results/reference
+      - name: Publish summary
+        if: always() && hashFiles('evals/results/reference/report.md') != ''
+        run: cat evals/results/reference/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: eval-reference
+          path: evals/results/reference/

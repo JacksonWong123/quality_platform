@@ -25,6 +25,10 @@ class ApiError(Exception):
 
 
 def install_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(Exception)
+    async def internal_error(request: Request, exc: Exception):
+        return JSONResponse({"error": {"code": "internal_error"}}, status_code=500)
+
     @app.exception_handler(ApiError)
     async def business_error(request: Request, exc: ApiError):
         body = ErrorResponse(error=ErrorDetail(code=exc.code, message=str(exc)))

@@ -1,5 +1,12 @@
 async def test_health(client, app):
-    assert (await client.get("/healthz")).json() == {"status": "ok", "bugs": []}
+    from sut.bugs import BUGS
+
+    health = (await client.get("/healthz")).json()
+    assert health == {
+        "status": "ok",
+        "bugs": [],
+        "known": {k: list(v.endpoints) for k, v in BUGS.items()},
+    }
     app.state.bugs.add("reject_99")
     assert (await client.get("/healthz")).json()["bugs"] == ["reject_99"]
 
