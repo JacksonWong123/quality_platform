@@ -47,3 +47,23 @@ async def test_read_tools(ctx):
         await tools.list_cases(ctx, module="missing")
     with pytest.raises(ModelRetry):
         await tools.get_endpoint_spec(ctx, "POST", "/missing")
+
+
+async def test_run_tools(ctx, respx_mock):
+    cases = await tools.list_cases(ctx)
+    ctx.deps.base_url = "https://override"
+    respx_mock.post("https://override/accounts").respond(400, text="界" * 1200)
+    result = await tools.run_cases(ctx, "single", case_id=cases[0]["id"])
+    assert result["failed_cases"][0]["first_failed_assertion"]["expected"] == 201
+    assert "response" not in result["failed_cases"][0]
+    detail = await tools.get_run_result(ctx, result["run_id"], cases[0]["id"])
+    assert detail["response"]["body_truncated"] and len(detail["response"]["body"].encode()) <= 2048
+    with pytest.raises(ModelRetry):
+        await tools.get_run_result(ctx, result["run_id"], uuid4())
+    with pytest.raises(ModelRetry):
+        await tools.run_cases(ctx, "single", case_id=uuid4())
+    for _ in range(2):
+        await tools.run_cases(ctx, "module", module="account")
+    recent = await tools.list_reports(ctx, module="account")
+    diff = await tools.compare_reports(ctx, module="account")
+    assert diff["b"]["id"] == recent[0]["id"] and diff["a"]["id"] == recent[1]["id"]
