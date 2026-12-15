@@ -68,3 +68,16 @@ async def test_draft_cli_json(invoke, monkeypatch, tmp_path):
     await invoke("draft", "补测", "--module", "order", "--json", path)
     data = json.loads(path.read_text())
     assert data["drafts"]["drafts"][0]["key"] == "d1" and data["messages"]
+
+
+async def test_offline_override_without_key(invoke, session_factory, monkeypatch):
+    from qp.agent.generate import generator_agent
+
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    await add_shop(invoke)
+    model, _ = script(steps(batch().model_dump(mode="json")))
+    with generator_agent.override(model=model):
+        result = await generate_drafts(
+            GenerationContext(session_factory=session_factory, module="order"), "补测"
+        )
+    assert result.drafts == batch()

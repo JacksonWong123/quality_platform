@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 
 from qp.agent.drafts import INPUT_FIELDS
@@ -54,6 +55,11 @@ def ref(row):
     return CaseRef(case_id=row.case_id, title=row.case_snapshot["title"])
 
 
+def request_and_assertions(row):
+    fields = INPUT_FIELDS | {"assertions"}
+    return json.dumps({key: row.case_snapshot.get(key) for key in fields}, sort_keys=True)
+
+
 def compare(a: RunSummary, b: RunSummary) -> ReportDiff:
     if (a.module_id, a.module) != (b.module_id, b.module):
         raise ValueError("两份运行记录属于不同模块")
@@ -92,10 +98,7 @@ def compare(a: RunSummary, b: RunSummary) -> ReportDiff:
                 )
             if row.status != "pass" and before.status != "pass":
                 diff.still_failing.append(case)
-            if any(
-                row.case_snapshot.get(k) != before.case_snapshot.get(k)
-                for k in INPUT_FIELDS | {"assertions"}
-            ):
+            if request_and_assertions(row) != request_and_assertions(before):
                 diff.modified.append(case)
         if row.status == "skip":
             for name in row.missing_vars:

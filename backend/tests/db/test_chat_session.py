@@ -44,3 +44,22 @@ async def test_chat_approval(decision, expected, invoke, session_factory):
     assert chat.messages and chat.deps.batches
     chat.clear()
     assert not chat.messages and not chat.deps.batches
+
+
+async def test_concurrent_approval_only_resumes_once(invoke, session_factory):
+    import asyncio
+
+    await add_shop(invoke)
+    generator, _ = script(steps(batch(draft("a")).model_dump(mode="json")))
+    model, _ = script(
+        [("draft_cases", {"instruction": "补测"}), ("save_cases", {"batch_id": "b1"}), "保存成功"]
+    )
+    chat = ChatSession(AssistantDeps(session_factory=session_factory, module="order"), model=model)
+    with generator_agent.override(model=generator):
+        (approval,) = (await chat.send("补测")).approvals
+    choices = {approval.tool_call_id: True}
+    turns = await asyncio.gather(
+        chat.resolve(choices), chat.resolve(choices), return_exceptions=True
+    )
+    assert sum(isinstance(t, ValueError) for t in turns) == 1
+    assert [t.text for t in turns if not isinstance(t, Exception)] == ["保存成功"]

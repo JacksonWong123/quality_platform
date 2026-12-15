@@ -6,7 +6,7 @@ from pydantic_ai.usage import UsageLimits
 
 from qp.agent.deps import AssistantDeps, DraftResult, GenerationContext, scoped_module
 from qp.agent.drafts import DraftSet, endpoint_pairs, module_rows, validate_drafts
-from qp.agent.model import build_model
+from qp.agent.model import run_model
 from qp.agent.prompts import GENERATOR
 from qp.agent.tools import READ_TOOLS
 from qp.db.models import Case
@@ -86,7 +86,7 @@ async def generate_drafts(
         instruction,
         instructions=await context_description(deps),
         deps=deps,
-        model=model if model is not None else build_model(),
+        model=run_model(generator_agent, model),
         usage=usage,
         usage_limits=UsageLimits(request_limit=(usage.requests if usage else 0) + 15),
     )

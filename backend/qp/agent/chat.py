@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass, field
 from inspect import isawaitable
 
@@ -9,6 +10,7 @@ from pydantic_ai import (
     RunContext,
     Tool,
     ToolApproved,
+    ToolDenied,
 )
 from pydantic_ai.messages import (
     FunctionToolCallEvent,
@@ -20,7 +22,7 @@ from pydantic_ai.messages import (
 from qp.agent.deps import AssistantDeps, DraftBatch, scoped_module
 from qp.agent.drafts import apply_drafts
 from qp.agent.generate import context_description, generate_drafts
-from qp.agent.model import build_model
+from qp.agent.model import run_model
 from qp.agent.prompts import CHAT
 from qp.agent.tools import READ_TOOLS, RUN_TOOLS
 
@@ -133,34 +135,41 @@ class Turn:
 class ChatSession:
     def __init__(self, deps: AssistantDeps, *, model=None):
         self.deps = deps
-        self.model = model if model is not None else build_model()
+        self.model = model
+        self._turn_lock = asyncio.Lock()
         self.messages: list[ModelMessage] = []
         self.pending: list[Approval] = []
 
     def clear(self):
+        if self._turn_lock.locked():
+            raise ValueError("请等待当前对话轮次完成")
         self.messages.clear()
         self.pending.clear()
         self.deps.batches.clear()
 
     async def send(self, text, on_event=None) -> Turn:
-        if self.pending:
-            raise ValueError("请先处理待审批草稿")
-        return await self._run(text, None, on_event)
+        async with self._turn_lock:
+            if self.pending:
+                raise ValueError("请先处理待审批草稿")
+            return await self._run(text, None, on_event)
 
     async def resolve(self, decisions, on_event=None) -> Turn:
-        if not self.pending or decisions.keys() != {p.tool_call_id for p in self.pending}:
-            raise ValueError("审批结果必须对应当前所有待审批项")
-        for p in self.pending:
-            decision = decisions[p.tool_call_id]
-            if isinstance(decision, ToolApproved) and decision.override_args is not None:
-                args = decision.override_args
-                if (
-                    args.get("batch_id") != p.batch_id
-                    or not isinstance(args.get("keys"), list)
-                    or not set(args["keys"]) <= set(p.keys)
-                ):
-                    raise ValueError("审批只能选择当前请求中的草稿")
-        return await self._run(None, DeferredToolResults(approvals=decisions), on_event)
+        async with self._turn_lock:
+            if not self.pending or decisions.keys() != {p.tool_call_id for p in self.pending}:
+                raise ValueError("审批结果必须对应当前所有待审批项")
+            for p in self.pending:
+                decision = decisions[p.tool_call_id]
+                if not isinstance(decision, (bool, ToolApproved, ToolDenied)):
+                    raise ValueError("无效的审批决定")
+                if isinstance(decision, ToolApproved) and decision.override_args is not None:
+                    args = decision.override_args
+                    if (
+                        args.get("batch_id") != p.batch_id
+                        or not isinstance(args.get("keys"), list)
+                        or not set(args["keys"]) <= set(p.keys)
+                    ):
+                        raise ValueError("审批只能选择当前请求中的草稿")
+            return await self._run(None, DeferredToolResults(approvals=decisions), on_event)
 
     async def _run(self, text, deferred, on_event):
         async def events(ctx, stream):
@@ -173,7 +182,7 @@ class ChatSession:
         result = await chat_agent.run(
             text,
             deps=self.deps,
-            model=self.model,
+            model=run_model(chat_agent, self.model),
             message_history=self.messages,
             instructions=await context_description(self.deps),
             deferred_tool_results=deferred,

@@ -79,3 +79,11 @@ def test_identity_and_module_guard():
     )
     with pytest.raises(ValueError):
         compare(a, a.model_copy(update={"module_id": 2}))
+
+
+def test_snapshot_json_type_changes():
+    first = row("typed", "pass")
+    second = row("typed", "pass")
+    first.case_snapshot["body"] = {"v": True}
+    second.case_snapshot["body"] = {"v": 1}
+    assert [c.title for c in compare(report([first]), report([second])).modified] == ["typed"]
