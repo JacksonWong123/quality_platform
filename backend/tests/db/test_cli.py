@@ -1,30 +1,6 @@
-import asyncio
 from pathlib import Path
 
-import pytest
-from typer.testing import CliRunner
-
-from qp import cli
-
 SNAPSHOT = Path(__file__).parents[1] / "fixtures/shop_openapi.json"
-
-
-@pytest.fixture
-async def invoke(session_factory, monkeypatch):
-    loop = asyncio.get_running_loop()
-
-    async def with_db(action, *args, **kwargs):
-        future = asyncio.run_coroutine_threadsafe(action(session_factory, *args, **kwargs), loop)
-        return await asyncio.wrap_future(future)
-
-    monkeypatch.setattr(cli, "with_db", with_db)
-
-    async def call(*args, code=0):
-        result = await asyncio.to_thread(CliRunner().invoke, cli.app, list(map(str, args)))
-        assert result.exit_code == code, (result.output, result.exception)
-        return result.output
-
-    return call
 
 
 async def add_shop(invoke, name="shop"):
@@ -71,7 +47,8 @@ async def test_run_exit_codes(invoke, respx_mock, tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     junit = tmp_path / "reports/out.xml"
     source.write_text(
-        "service: shop\nmodule: order\ncases: [{title: ok, path: /orders, method: GET, assertions: [{type: status_eq, expected: 200}]}]"
+        "service: shop\nmodule: order\ncases: [{title: ok, path: /orders, method: GET, "
+        "assertions: [{type: status_eq, expected: 200}]}]"
     )
     await invoke("import", source)
     from ruamel.yaml import YAML

@@ -1,3 +1,4 @@
+import asyncio
 import os
 from pathlib import Path
 
@@ -8,7 +9,9 @@ from alembic.config import Config
 from sqlalchemy import MetaData
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from typer.testing import CliRunner
 
+from qp import cli
 from qp.db.session import make_engine
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -57,3 +60,21 @@ def session_factory(connection):
     return async_sessionmaker(
         connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
     )
+
+
+@pytest.fixture
+async def invoke(session_factory, monkeypatch):
+    loop = asyncio.get_running_loop()
+
+    async def with_db(action, *args, **kwargs):
+        future = asyncio.run_coroutine_threadsafe(action(session_factory, *args, **kwargs), loop)
+        return await asyncio.wrap_future(future)
+
+    monkeypatch.setattr(cli, "with_db", with_db)
+
+    async def call(*args, code=0):
+        result = await asyncio.to_thread(CliRunner().invoke, cli.app, list(map(str, args)))
+        assert result.exit_code == code, (result.output, result.exception)
+        return result.output
+
+    return call

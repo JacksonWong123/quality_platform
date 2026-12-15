@@ -195,7 +195,8 @@ async def list_reports(factory, module, service, limit):
         for record in runs:
             summary = RunSummary.from_run(record, row.name, [])
             typer.echo(
-                f"Run {record.id}  {record.started_at} UTC  {record.status}  {record.base_url}  {totals(summary)}"
+                f"Run {record.id}  {record.started_at} UTC  {record.status}  "
+                f"{record.base_url}  {totals(summary)}"
             )
 
 

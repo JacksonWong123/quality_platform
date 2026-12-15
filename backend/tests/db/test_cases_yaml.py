@@ -1,5 +1,3 @@
-from uuid import uuid4
-
 import pytest
 from ruamel.yaml import YAML
 from sqlalchemy import select
@@ -18,7 +16,9 @@ async def shop(session_factory):
 def source(tmp_path):
     path = tmp_path / "cases.yaml"
     path.write_text(
-        "# keep me\nservice: shop\nmodule: order\ncases:\n  - title: first\n    method: GET\n    path: /a\n    body_type: json\n  - title: second\n    method: GET\n    path: /b\n"
+        "# keep me\nservice: shop\nmodule: order\ncases:\n"
+        "  - title: first\n    method: GET\n    path: /a\n    body_type: json\n"
+        "  - title: second\n    method: GET\n    path: /b\n"
     )
     return path
 

@@ -22,7 +22,8 @@ def show_result(result: RunResult):
     color = {"pass": "green", "fail": "red", "skip": "yellow", "error": "bold red"}[result.status]
     console.print(
         Text(
-            f"{result.status.upper()}  [{result.position}] {result.case_snapshot['title']} ({result.duration_ms} ms)",
+            f"{result.status.upper()}  [{result.position}] {result.case_snapshot['title']} "
+            f"({result.duration_ms} ms)",
             style=color,
         )
     )
@@ -43,7 +44,8 @@ def show_result(result: RunResult):
 
 def totals(summary):
     return (
-        f"通过率 {summary.pass_rate:.0%}（{summary.passed}/{summary.total}）｜共 {summary.total} 条，"
+        f"通过率 {summary.pass_rate:.0%}（{summary.passed}/{summary.total}）｜"
+        f"共 {summary.total} 条，"
         f"失败 {summary.failed} 条，跳过 {summary.skipped} 条，出错 {summary.errored} 条"
     )
 
