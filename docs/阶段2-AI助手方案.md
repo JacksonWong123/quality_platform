@@ -242,6 +242,7 @@ async def generate_drafts(ctx: GenerationContext, instruction: str, *,
 
 ## 10. 实施顺序（TDD，每步一个提交）
 
+0. 开工前先拉开发分支：`git switch master && git pull`，然后 `git switch -c feat/phase-2-ai-assistant`。下面每一步都提交在这个分支上；全部完成、CI 通过后提 PR 合回 master。
 1. 依赖、配置、`build_model`、conftest 禁止真实请求、`agent_helpers`；把本方案提交为 `docs/阶段2-AI助手方案.md`。
 2. 草稿模型、`plan_order`、`validate_drafts`，以及 `render.placeholders`（都是纯函数）。
 3. `apply_drafts`。
@@ -264,7 +265,7 @@ async def generate_drafts(ctx: GenerationContext, instruction: str, *,
   4. 问「通过率为什么下降」：助手调用 `compare_reports`，指出 99 那条由 pass 变为 fail，`status_eq` 预期 201、实际 400（阶段 0 的 `reject_99` 业务错误），并且没有其他变化。
   5. 用 `--transcript` 保存这次对话；`qp report diff --module order` 输出同样的结论。
 - `qp draft --module order "补测 quantity 边界" --json drafts.json` 产出草稿和消息轨迹，供阶段 3 参考。
-- push 后 `backend-test`、`regression`（含新的 e2e）、`bug-canary`、`sut-test` 都通过。
+- push 后 `backend-test`、`regression`（含新的 e2e）、`bug-canary`、`sut-test` 都通过，PR 合入 master。
 
 ## 本轮产出
 

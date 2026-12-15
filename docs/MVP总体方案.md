@@ -51,6 +51,15 @@ quality_platform/
 
 ## 开发方式：TDD
 
+### 分支约定
+
+- 每个阶段开工前，先从最新的 master 拉出开发分支：`git switch master && git pull`，然后 `git switch -c feat/phase-N-<slug>`（例如 `feat/phase-0-shop-sut`、`feat/phase-1-api-framework`）。
+- 这个阶段的所有提交（包括阶段详细方案文档本身）都提交在开发分支上，不直接提交到 master。
+- 阶段完成、CI 全部通过后，push 分支并提 PR 合回 master。下一阶段从合并后的 master 再拉新分支。
+- 每份阶段详细方案的「实施顺序」都把这一步写成第 0 步。
+
+### 红 → 绿 → 重构
+
 所有阶段都采用「红 → 绿 → 重构」：先写失败的测试，再写最少的实现让它通过，最后重构。每个功能点按这个顺序单独提交一次。
 
 | 层 | 测试工具 | 做法 |

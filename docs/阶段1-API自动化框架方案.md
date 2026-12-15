@@ -261,6 +261,7 @@ cases:
 
 ## 11. 实施顺序（TDD，每步一个提交）
 
+0. 开工前先拉开发分支：`git switch master && git pull`，然后 `git switch -c feat/phase-1-api-framework`。下面每一步都提交在这个分支上；全部完成、CI 通过后提 PR 合回 master。
 1. 骨架：`backend/` 的 pyproject、ruff、config、空的 Typer app、conftest（只含单元部分）；提交本方案到 `docs/阶段1-API自动化框架方案.md`。
 2. jsonpath。
 3. render。
@@ -286,7 +287,7 @@ cases:
   - `qp run --case <注册的 uuid>` 通过；`qp run --module order --from <uuid>` 按范围执行；
   - `qp report list/show --module order` 能看到报告，MySQL 里有对应的 test_run 和 case_result。
 - 用 `SUT_BUGS=reject_99` 重启 SUT，运行 canary 模块：quantity=99 那条显示 fail，退出码 1。
-- push 后 GitHub Actions 的 `sut-test`、`backend-test`、`regression`、`bug-canary` 都通过，`regression` 有 JUnit artifact 和步骤汇总。
+- push 后 GitHub Actions 的 `sut-test`、`backend-test`、`regression`、`bug-canary` 都通过，`regression` 有 JUnit artifact 和步骤汇总；PR 合入 master。
 
 ## 本轮产出
 
