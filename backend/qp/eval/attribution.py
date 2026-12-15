@@ -20,7 +20,11 @@ def tool_sequence(messages):
                     args = part.args_as_dict()
                     name += f"({args.get('method', '').upper()} {args.get('path', '')})"
                 calls[part.tool_call_id] = name
-            elif part.part_kind == "tool-return" and part.outcome == "success":
+            elif (
+                part.part_kind == "tool-return"
+                and part.outcome == "success"
+                and part.tool_name != "final_result"
+            ):
                 sequence.append(calls.get(part.tool_call_id, part.tool_name))
     return sequence
 

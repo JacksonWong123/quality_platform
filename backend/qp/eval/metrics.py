@@ -41,7 +41,7 @@ def aggregate(samples):
     return counts
 
 
-def matrix(bugs, samples, baselines, model):
+def matrix(bugs, samples, baselines, model, references=()):
     rows = {}
     groups = defaultdict(list)
     for sample in samples:
@@ -53,7 +53,10 @@ def matrix(bugs, samples, baselines, model):
             "seed": seed,
             "hits": count,
             "repeats": len(groups),
-            "reference": count if model == "reference" else None,
+            "reference": count
+            if model == "reference"
+            else int(any(s["detections"].get(bug) for s in references)),
+            "reference_repeats": len(groups) if model == "reference" else 1,
             "added": bool(count and not seed),
             "off_target": sorted(
                 {s["task"] for s in samples if s["detections"].get(bug) and bug not in s["targets"]}
