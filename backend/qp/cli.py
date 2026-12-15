@@ -10,13 +10,16 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from qp.agent.compare import module_diff
+from qp.agent.deps import GenerationContext
+from qp.agent.generate import generate_drafts
+from qp.agent.model import build_model
 from qp.config import Settings
 from qp.db.models import Endpoint, Module, Service
 from qp.db.session import make_engine
 from qp.engine.runner import run
 from qp.io.cases_yaml import export_module, find_module, import_file
 from qp.io.openapi import sync_service
-from qp.output.assistant import show_diff
+from qp.output.assistant import show_diff, show_drafts
 from qp.output.console import github_summary, show_result, show_summary, totals
 from qp.output.junit import write_junit
 from qp.reports import load_run, recent_reports
@@ -244,5 +247,29 @@ def report_diff(
         async with factory() as s:
             row, _ = await find_module(s, module, service)
         show_diff(await module_diff(factory, row.id, a, b))
+
+    dispatch(action)
+
+
+@app.command("draft")
+def draft_command(
+    instruction: str,
+    module: Annotated[str, Option()],
+    service: str | None = None,
+    case: Annotated[list[UUID] | None, Option("--case")] = None,
+    model: str | None = None,
+    output: Annotated[Path | None, Option("--json")] = None,
+):
+    async def action(factory):
+        ctx = GenerationContext(
+            session_factory=factory,
+            module=module,
+            service=service,
+            selected_case_ids=tuple(case or ()),
+        )
+        result = await generate_drafts(ctx, instruction, model=build_model(model))
+        if output:
+            output.write_text(result.model_dump_json(indent=2), encoding="utf-8")
+        show_drafts(result.drafts, result.warnings)
 
     dispatch(action)
