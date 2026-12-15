@@ -47,17 +47,18 @@ def matrix(bugs, samples, baselines, model, references=()):
     for sample in samples:
         groups[sample["repeat"]].append(sample)
     for bug in bugs:
-        seed = any(s["detections"].get(bug) for s in baselines)
+        seeded = {s["task"] for s in baselines if s["detections"].get(bug)}
         count = sum(any(s["detections"].get(bug) for s in group) for group in groups.values())
         rows[bug] = {
-            "seed": seed,
+            "seed": bool(seeded),
             "hits": count,
             "repeats": len(groups),
             "reference": count
             if model == "reference"
             else int(any(s["detections"].get(bug) for s in references)),
             "reference_repeats": len(groups) if model == "reference" else 1,
-            "added": bool(count and not seed),
+            # Credit drafts only where their own task's seed missed the bug.
+            "added": any(s["detections"].get(bug) and s["task"] not in seeded for s in samples),
             "off_target": sorted(
                 {s["task"] for s in samples if s["detections"].get(bug) and bug not in s["targets"]}
             ),

@@ -74,3 +74,18 @@ def test_review_audit_compare(tmp_path):
     assert "警告" in compare(a, b)
     assert "t/p 上升 0.0% → 100.0%" in compare(a, b)
     assert "t/p 下降" in compare(b, a)
+
+
+def test_report_explains_matrix_and_notes(tmp_path):
+    import json
+
+    run = result_dir(tmp_path / "run", True)
+    manifest = json.loads((run / "manifest.json").read_text())
+    row = {"seed": False, "hits": 0, "repeats": 1, "reference": 0, "added": False}
+    manifest["matrix"] = {"reuse": row | {"off_target": []}}
+    manifest["notes"] = {"reuse": "对应 U 点，按规则不可检出"}
+    write_json(run / "manifest.json", manifest)
+    render_report(run, tmp_path / "labels.yaml")
+    report = (run / "report.md").read_text()
+    assert "该任务自己的种子没有检出" in report
+    assert "- `reuse`：对应 U 点，按规则不可检出" in report

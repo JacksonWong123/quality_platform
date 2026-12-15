@@ -44,7 +44,9 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
         bugs=["reject_99"],
         reference=[draft],
     )
-    bug = Bug(name="reject_99", endpoints=["POST /orders"], summary="reject 99", source="test")
+    bug = Bug(
+        name="reject_99", endpoints=["POST /orders"], summary="reject 99", source="test", note="n"
+    )
 
     class Controller:
         history = []
@@ -93,6 +95,7 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
     manifest, samples, baseline = read_run(out)
     assert sut.history == [None, "reject_99", None]
     assert len(baseline) == len(samples) == 1
+    assert manifest["notes"] == {"reject_99": "n"}
     sample = samples[0]
     assert (out / sample["trace"]).exists()
     if generation_error:

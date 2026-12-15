@@ -10,6 +10,7 @@ class Bug(Model):
     summary: str
     source: str
     implemented: bool = True
+    note: str | None = None
 
 
 def load_catalog(path=ROOT / "evals/bugs.yaml"):

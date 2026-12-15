@@ -82,6 +82,13 @@ def render_report(directory, labels_path=LABELS):
         )
     for bug in manifest["unavailable"]:
         lines.append(f"| {bug} | 未运行 | 未运行 | 未运行 | — | — |")
+    lines += [
+        "",
+        "「仅已有」：任一任务的种子用例检出。「新增检出」：某个任务加入草稿后检出，"
+        "而该任务自己的种子没有检出。",
+    ]
+    if notes := manifest.get("notes"):
+        lines += ["", *(f"- `{bug}`：{note}" for bug, note in notes.items())]
     confirmed = Counter()
     unconfirmed = Counter()
     details = []

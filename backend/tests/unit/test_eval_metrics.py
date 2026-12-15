@@ -50,3 +50,25 @@ def test_matrix_stability_and_off_target():
         "added": True,
         "off_target": ["t"],
     }
+
+
+def test_added_detection_compares_each_task_with_its_own_seed():
+    from qp.eval.metrics import matrix
+
+    baselines = [
+        {"task": "seeded", "detections": {"bug": ["seed-case"]}},
+        {"task": "plain", "detections": {"bug": []}},
+    ]
+
+    def sample(task, repeat, found):
+        return {"task": task, "repeat": repeat, "targets": ["bug"], "detections": {"bug": found}}
+
+    # The seeded task only re-detects what its seed already caught: nothing is added.
+    only_seeded = [sample("seeded", 1, ["seed-case"]), sample("plain", 1, [])]
+    row = matrix(["bug"], only_seeded, baselines, "model")["bug"]
+    assert (row["seed"], row["hits"], row["added"]) == (True, 1, False)
+
+    # Drafts in the plain task catch it although another task's seed did too: still added.
+    plain_drafts = [sample("seeded", 1, ["seed-case"]), sample("plain", 1, ["draft"])]
+    row = matrix(["bug"], plain_drafts, baselines, "model")["bug"]
+    assert (row["seed"], row["hits"], row["added"]) == (True, 1, True)

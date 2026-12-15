@@ -266,6 +266,7 @@ async def evaluate(
             for key in ("requests", "input_tokens", "output_tokens")
         },
         "matrix": matrix(bugs, samples, baselines, model, references),
+        "notes": {bug: catalog[bug].note for bug in bugs if catalog[bug].note},
     }
     write_lines(out / "samples.jsonl", samples)
     write_lines(out / "baseline.jsonl", baselines)
