@@ -19,7 +19,7 @@ def check(path: Path):
         or root.findall(".//skipped")
         or root.findall(".//error")
     ):
-        raise ValueError("Expected three passes and exactly one quantity=99 failure in canary")
+        raise ValueError("Expected three passes and one quantity=99 failure")
     print("Canary verified: quantity=99 failed and the other three cases passed.")
 
 

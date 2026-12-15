@@ -1,4 +1,8 @@
+import re
 from pathlib import Path
+
+import httpx
+from ruamel.yaml import YAML
 
 SNAPSHOT = Path(__file__).parents[1] / "fixtures/shop_openapi.json"
 
@@ -51,7 +55,6 @@ async def test_run_exit_codes(invoke, respx_mock, tmp_path, monkeypatch):
         "assertions: [{type: status_eq, expected: 200}]}]"
     )
     await invoke("import", source)
-    from ruamel.yaml import YAML
 
     case = YAML().load(source)["cases"][0]["id"]
     respx_mock.get("https://override/orders").respond(200)
@@ -63,16 +66,12 @@ async def test_run_exit_codes(invoke, respx_mock, tmp_path, monkeypatch):
     assert "FAIL" in await invoke("run", "--case", case, code=1)
     assert summary.read_text().startswith("earlier") and "FAIL" in summary.read_text()
     await invoke("run", "--module", "account", "--from", case, code=2)
-    import httpx
 
     respx_mock.get("https://shop/orders").mock(side_effect=httpx.ConnectError("offline"))
     assert "offline" in await invoke("run", "--module", "order", code=2)
 
 
 async def test_reports_use_saved_snapshot(invoke, tmp_path, respx_mock):
-    import re
-
-    from ruamel.yaml import YAML
 
     await add_shop(invoke)
     source = tmp_path / "a.yaml"

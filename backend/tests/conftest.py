@@ -64,6 +64,7 @@ def session_factory(connection):
 
 @pytest.fixture
 async def invoke(session_factory, monkeypatch):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     loop = asyncio.get_running_loop()
 
     async def with_db(action, *args, **kwargs):

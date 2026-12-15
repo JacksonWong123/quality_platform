@@ -77,3 +77,16 @@ async def test_no_write_back(shop, source, session_factory):
     before = source.read_bytes()
     await import_file(session_factory, source, write_back=False)
     assert source.read_bytes() == before
+
+
+async def test_update_preserves_json_types_and_key_order(shop, source, session_factory):
+    doc = YAML().load(source)
+    doc["cases"][0]["body"] = {"first": 1, "second": 2}
+    YAML().dump(doc, source)
+    await import_file(session_factory, source)
+    doc = YAML().load(source)
+    doc["cases"][0]["body"] = {"second": 2, "first": True}
+    YAML().dump(doc, source)
+    await import_file(session_factory, source)
+    result = YAML().load(await export_module(session_factory, "order"))["cases"][0]["body"]
+    assert list(result) == ["second", "first"] and result["first"] is True
