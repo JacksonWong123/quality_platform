@@ -8,9 +8,11 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    field_validator,
     model_validator,
 )
 
+from sut.bugs import bug_active
 from sut.models import OrderStatus
 
 
@@ -41,6 +43,16 @@ class AccountCreate(RequestBody):
     email: Email
     password: Password
     nickname: Nickname | None = None
+
+    @field_validator("email", mode="wrap")
+    @classmethod
+    def registration_email(cls, value, handler):
+        if bug_active("email_unvalidated") and isinstance(value, str) and 0 < len(value) <= 254:
+            return value.lower()
+        normalized = handler(value)
+        if bug_active("email_case_sensitive"):
+            return value.split("@", 1)[0] + "@" + normalized.rsplit("@", 1)[1]
+        return normalized
 
 
 class AccountView(BaseModel):

@@ -3,8 +3,6 @@ from dataclasses import dataclass
 
 from fastapi import Request
 
-from sut.errors import ApiError
-
 
 @dataclass(frozen=True)
 class BugInfo:
@@ -13,6 +11,9 @@ class BugInfo:
 
 
 BUGS = {
+    "email_case_sensitive": BugInfo(("POST /accounts",), "注册时区分 email 大小写"),
+    "email_unvalidated": BugInfo(("POST /accounts",), "接受无效 email"),
+    "reregister_deleted_email": BugInfo(("POST /accounts",), "允许使用已删除账号的 email 再注册"),
     "reject_99": BugInfo(("POST /orders", "PATCH /orders/{id}"), "拒绝 quantity=99"),
 }
 KNOWN_BUGS = frozenset(BUGS)
@@ -50,4 +51,6 @@ def bug_enabled(request: Request, name: str) -> bool:
 
 def check_quantity(request: Request, quantity: int) -> None:
     if quantity == 99 and bug_enabled(request, "reject_99"):
+        from sut.errors import ApiError
+
         raise ApiError(400, "invalid_quantity", "quantity must be between 1 and 98")

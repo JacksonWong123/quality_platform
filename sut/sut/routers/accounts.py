@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Request
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from sut.bugs import bug_enabled
 from sut.db import Session
 from sut.errors import TOKEN_ERRORS, ApiError
 from sut.models import Account, utc_now
@@ -26,6 +28,15 @@ ACCOUNT_ERRORS = {
     response_model=DataResponse[AccountView],
 )
 async def register(body: AccountCreate, request: Request, session: Session):
+    if bug_enabled(request, "reregister_deleted_email"):
+        previous = await session.scalar(
+            select(Account)
+            .where(Account.email == body.email, Account.deleted_at.is_not(None))
+            .with_for_update()
+        )
+        if previous is not None:
+            previous.email = f"deleted:{previous.id}"
+            await session.flush()
     account = Account(
         email=body.email,
         password_hash=await hash_password(body.password, request.app.state.pbkdf2_iterations),
