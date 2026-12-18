@@ -10,15 +10,19 @@ from pydantic_ai.messages import ModelMessagesTypeAdapter
 from qp.agent.drafts import apply_drafts
 from qp.engine.runner import run
 from qp.eval.attribution import issues_for, tool_sequence
-from qp.eval.catalog import verify_catalog
+from qp.eval.catalog import scope, verify_catalog
 from qp.eval.facts import execution_facts
 from qp.eval.generators import GenerationFailure, ReferenceGenerator
 from qp.eval.match import assess
-from qp.eval.metrics import detected, draft_metrics, matrix
+from qp.eval.metrics import draft_metrics, matrix, split_detections, unrepeatable
 from qp.eval.results import write_json, write_lines
 from qp.eval.sut import ComposeSut
 from qp.eval.tasks import ROOT
 from qp.eval.workspace import Workspace, create_workspace
+
+CLEAN = "clean"
+# A second clean run after every fault: a case failing here broke itself, not via a fault.
+RECHECK = "recheck"
 
 
 @dataclass
@@ -38,7 +42,12 @@ class Sample:
     clean_errors: dict = field(default_factory=dict)
     clean: dict = field(default_factory=dict)
     facts: dict = field(default_factory=dict)
+    runs: dict = field(default_factory=dict)
+    endpoints: dict = field(default_factory=dict)
+    recheck_errors: dict = field(default_factory=dict)
+    unstable: list = field(default_factory=list)
     detections: dict = field(default_factory=dict)
+    indirect: dict = field(default_factory=dict)
 
     @property
     def id(self):
@@ -73,7 +82,22 @@ async def generate(sample, factory, generator, out):
     write_json(out / "traces" / f"{sample.id}.json", trace)
 
 
-async def execute(sample, factory, client, base_url, bug):
+def failures(results):
+    return {
+        r.case_id: {
+            "title": r.case_snapshot["title"],
+            "status": r.status,
+            "http_status": r.response["status"] if r.response else None,
+            "error": r.error,
+            "missing_vars": r.missing_vars,
+            "failed_assertions": [a.message for a in r.assertion_results if not a.passed],
+        }
+        for r in results
+        if r.status != "pass"
+    }
+
+
+async def execute(sample, factory, client, base_url, key):
     started = perf_counter()
     summary = await run(
         factory,
@@ -83,25 +107,28 @@ async def execute(sample, factory, client, base_url, bug):
         client=client,
     )
     sample.execution_seconds += perf_counter() - started
-    sample.run_ids[bug or "clean"] = summary.id
-    statuses = {r.case_id: r.status for r in summary.results}
-    if bug:
-        sample.detections[bug] = detected(sample.clean, statuses)
-    else:
-        sample.clean_errors = {
-            r.case_id: {
-                "title": r.case_snapshot["title"],
-                "status": r.status,
-                "http_status": r.response["status"] if r.response else None,
-                "error": r.error,
-                "missing_vars": r.missing_vars,
-                "failed_assertions": [a.message for a in r.assertion_results if not a.passed],
-            }
-            for r in summary.results
-            if r.status != "pass"
-        }
-        sample.clean = statuses
+    sample.run_ids[key] = summary.id
+    sample.runs[key] = {r.case_id: r.status for r in summary.results}
+    if key == CLEAN:
+        sample.clean_errors = failures(summary.results)
+        sample.clean = sample.runs[key]
         sample.facts = execution_facts(summary.results)
+        sample.endpoints = {
+            r.case_id: f"{r.case_snapshot['method']} {r.case_snapshot['path']}"
+            for r in summary.results
+        }
+    elif key == RECHECK:
+        sample.recheck_errors = failures(summary.results)
+
+
+def settle(sample, catalog, bugs):
+    recheck = sample.runs[RECHECK]
+    sample.unstable = unrepeatable(sample.clean, recheck)
+    sample.recheck_errors = {k: sample.recheck_errors[k] for k in sample.unstable}
+    for bug in bugs:
+        sample.detections[bug], sample.indirect[bug] = split_detections(
+            sample.clean, recheck, sample.runs[bug], sample.endpoints, scope(catalog[bug])
+        )
 
 
 def analyze(sample, baseline):
@@ -140,8 +167,11 @@ def analyze(sample, baseline):
         "case_ids": sample.ids,
         "draft_status": {k: sample.clean.get(i, "error") for k, i in ids.items()},
         "detections": sample.detections,
+        "indirect": sample.indirect,
+        "unrepeatable": sample.unstable,
+        "recheck_errors": sample.recheck_errors,
         "broken": broken,
-        "metrics": draft_metrics(ids, sample.clean, ordinary, matches),
+        "metrics": draft_metrics(ids, sample.clean, ordinary, matches, sample.unstable),
     }
     row["issues"] = issues_for(row, sample.task)
     return row
@@ -214,14 +244,19 @@ async def evaluate(
         work = await batch(
             [(t, k) for t in tasks for k in range(first, repeat + 1)], prepare, concurrency
         )
-        for bug in [None, *bugs]:
-            if bug:
+        for bug in [None, *bugs, RECHECK]:
+            if bug == RECHECK:
+                if bugs:
+                    await controller.configure(None)
+            elif bug:
                 await controller.configure(bug)
 
-            async def perform(sample, selected=bug):
-                await execute(sample, factory, client, base_url, selected)
+            async def perform(sample, key=bug or CLEAN):
+                await execute(sample, factory, client, base_url, key)
 
             await batch(work, perform, concurrency)
+        for sample in work:
+            settle(sample, catalog, bugs)
     finally:
         if isinstance(controller, ComposeSut):
             await controller.configure(None, restore=True)
@@ -230,7 +265,14 @@ async def evaluate(
     by_task = {s.task.id: s for s in work if s.repeat == 0}
     samples = [analyze(s, by_task[s.task.id]) for s in work if s.repeat > 0]
     baselines = [
-        {"task": s.task.id, "clean": s.clean, "detections": s.detections, "run_ids": s.run_ids}
+        {
+            "task": s.task.id,
+            "clean": s.clean,
+            "detections": s.detections,
+            "indirect": s.indirect,
+            "unrepeatable": s.unstable,
+            "run_ids": s.run_ids,
+        }
         for s in by_task.values()
     ]
     references = [analyze(s, by_task[s.task.id]) for s in work if s.repeat < 0]
@@ -245,12 +287,16 @@ async def evaluate(
             or any(v != "pass" for v in row["draft_status"].values())
         ):
             failed.append(row["id"])
+        if row["unrepeatable"]:
+            failed.append(f"{row['id']}/unrepeatable")
         for bug in set(row["targets"]).intersection(bugs):
             if not row["detections"].get(bug):
                 failed.append(f"{row['id']}/{bug}")
     for base in baselines:
         if any(s != "pass" for s in base["clean"].values()):
             failed.append(base["task"] + "/seed")
+        if base["unrepeatable"]:
+            failed.append(base["task"] + "/seed-unrepeatable")
     manifest = {
         "id": run_id,
         "model": model,
