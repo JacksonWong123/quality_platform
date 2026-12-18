@@ -197,6 +197,10 @@ def check_tasks(tasks, bugs, fixture=FIXTURE):
 
     spec = json.loads(fixture.read_text())
     ops = {(m.upper(), p) for p, methods in spec["paths"].items() for m in methods}
+    for bug in bugs.values():
+        for endpoint in [*bug.endpoints, *bug.observed_at]:
+            if tuple(endpoint.split(" ", 1)) not in ops:
+                raise ValueError(f"{bug.name}: unknown endpoint {endpoint}")
     for task in tasks:
         if unknown := set(task.bugs) - set(bugs):
             raise ValueError(f"{task.id}: unknown bugs {sorted(unknown)}")

@@ -1,13 +1,21 @@
 from collections import Counter, defaultdict
 
 
-def detected(clean, mutant):
-    return sorted(
-        key for key, status in clean.items() if status == "pass" and mutant.get(key) == "fail"
-    )
+def unrepeatable(clean, recheck):
+    """Cases that passed the first clean run but not the clean run after all faults."""
+    return sorted(k for k, status in clean.items() if status == "pass" and recheck.get(k) != "pass")
 
 
-def draft_metrics(case_ids, clean, ordinary, matches):
+def split_detections(clean, recheck, mutant, endpoints, scope):
+    """Split the cases a fault made fail into direct (inside its scope) and indirect."""
+    direct, indirect = [], []
+    for key, status in sorted(clean.items()):
+        if status == "pass" and recheck.get(key) == "pass" and mutant.get(key) == "fail":
+            (direct if endpoints.get(key) in scope else indirect).append(key)
+    return direct, indirect
+
+
+def draft_metrics(case_ids, clean, ordinary, matches, unstable=()):
     statuses = Counter(clean.get(case_id) for case_id in case_ids.values())
     duplicates = {row["draft"] for row in matches if row["result"] == "duplicate"}
     return {
@@ -16,6 +24,7 @@ def draft_metrics(case_ids, clean, ordinary, matches):
         "executable": statuses["pass"] + statuses["fail"],
         "false_positives": statuses["fail"],
         "duplicates": len(duplicates & ordinary),
+        "unrepeatable": len(set(case_ids.values()) & set(unstable)),
     }
 
 
@@ -61,6 +70,12 @@ def matrix(bugs, samples, baselines, model, references=()):
             "added": any(s["detections"].get(bug) and s["task"] not in seeded for s in samples),
             "off_target": sorted(
                 {s["task"] for s in samples if s["detections"].get(bug) and bug not in s["targets"]}
+            ),
+            # Repeats where the fault only broke cases outside its endpoints.
+            "indirect": sum(
+                not any(s["detections"].get(bug) for s in group)
+                and any(s.get("indirect", {}).get(bug) for s in group)
+                for group in groups.values()
             ),
         }
     return rows

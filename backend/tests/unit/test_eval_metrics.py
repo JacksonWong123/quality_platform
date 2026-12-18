@@ -1,11 +1,23 @@
-from qp.eval.metrics import detected, draft_metrics
+from qp.eval.metrics import draft_metrics, split_detections, unrepeatable
+
+ENDPOINTS = {
+    "post": "POST /orders",
+    "patch": "PATCH /orders/{id}",
+    "get": "GET /orders/{id}",
+    "list": "GET /orders",
+}
 
 
 def test_paired_runs_ignore_skips_and_preexisting_failures():
-    clean = {"a": "pass", "b": "fail", "c": "pass"}
-    assert detected(clean, {"a": "fail", "b": "fail", "c": "skip"}) == ["a"]
+    clean = {"post": "pass", "patch": "fail", "get": "pass"}
+    mutant = {"post": "fail", "patch": "fail", "get": "skip"}
+    assert split_detections(clean, clean, mutant, ENDPOINTS, {"POST /orders"}) == (["post"], [])
     metrics = draft_metrics(
-        {"a": "a", "b": "b", "c": "c"}, clean, {"a", "b"}, [{"draft": "a", "result": "duplicate"}]
+        {"a": "post", "b": "patch", "c": "get"},
+        clean,
+        {"a", "b"},
+        [{"draft": "a", "result": "duplicate"}],
+        ["get"],
     )
     assert metrics == {
         "drafts": 3,
@@ -13,7 +25,26 @@ def test_paired_runs_ignore_skips_and_preexisting_failures():
         "executable": 3,
         "false_positives": 1,
         "duplicates": 1,
+        "unrepeatable": 1,
     }
+
+
+def test_failures_outside_the_fault_scope_are_indirect():
+    clean = dict.fromkeys(ENDPOINTS, "pass")
+    mutant = {"post": "fail", "patch": "fail", "get": "fail", "list": "error"}
+    scope = {"PATCH /orders/{id}", "GET /orders/{id}"}  # affected + observed_at
+    assert split_detections(clean, clean, mutant, ENDPOINTS, scope) == (["get", "patch"], ["post"])
+
+
+def test_cases_failing_the_clean_recheck_detect_nothing():
+    clean = dict.fromkeys(ENDPOINTS, "pass")
+    recheck = {"post": "fail", "patch": "skip", "get": "pass", "list": "pass"}
+    mutant = dict.fromkeys(ENDPOINTS, "fail")
+    assert unrepeatable(clean, recheck) == ["patch", "post"]
+    # A case that already failed the first clean run is a false positive, not unrepeatable.
+    assert unrepeatable({"post": "fail"}, {"post": "fail"}) == []
+    direct, indirect = split_detections(clean, recheck, mutant, ENDPOINTS, {"POST /orders"})
+    assert (direct, indirect) == ([], ["get", "list"])
 
 
 def test_matrix_stability_and_off_target():
@@ -49,7 +80,35 @@ def test_matrix_stability_and_off_target():
         "reference_repeats": 1,
         "added": True,
         "off_target": ["t"],
+        "indirect": 0,
     }
+
+
+def test_indirect_only_detections_are_counted_apart():
+    from qp.eval.metrics import matrix
+
+    baselines = [{"task": "t", "detections": {"bug": []}, "indirect": {"bug": ["seed"]}}]
+
+    def sample(repeat, direct, indirect):
+        return {
+            "task": "t",
+            "repeat": repeat,
+            "targets": [],
+            "detections": {"bug": direct},
+            "indirect": {"bug": indirect},
+        }
+
+    samples = [sample(1, [], ["x"]), sample(2, ["y"], ["x"]), sample(3, [], [])]
+    row = matrix(["bug"], samples, baselines, "model")["bug"]
+    # Repeat 2 has a direct detection, so only repeat 1 counts as indirect-only.
+    assert (row["seed"], row["hits"], row["indirect"]) == (False, 1, 1)
+    assert (row["added"], row["off_target"]) == (True, ["t"])
+    only_indirect = matrix(["bug"], [samples[0]], baselines, "model")["bug"]
+    assert (only_indirect["hits"], only_indirect["added"], only_indirect["off_target"]) == (
+        0,
+        False,
+        [],
+    )
 
 
 def test_added_detection_compares_each_task_with_its_own_seed():

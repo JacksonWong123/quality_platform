@@ -40,7 +40,7 @@ def classify(event, kind, tools, endpoint):
         return "未遵循上下文"
     if event in ("wrong_expectation", "guessed", "fail"):
         return "模型编造预期"
-    if event in ("skip", "broken"):
+    if event in ("skip", "broken", "unrepeatable"):
         return "依赖准备错误"
     if event in ("unknown", "weak", "unflagged"):
         return "未遵循上下文"
@@ -75,12 +75,18 @@ def issues_for(sample, task):
             add(m["result"], f"{m['draft']}/{m['point'] or '-'}", by_id.get(m["point"]), m["basis"])
     for key, status in sample["draft_status"].items():
         if status != "pass":
-            case_id = sample["case_ids"].get(key)
-            evidence = sample["clean_errors"].get(case_id, {})
-            reason = evidence.get("error") or ", ".join(evidence.get("failed_assertions", []))
-            if evidence.get("missing_vars"):
-                reason = "缺少变量 " + ", ".join(evidence["missing_vars"])
-            add(status, key, basis=reason or sample["error"] or "")
+            evidence = sample["clean_errors"].get(sample["case_ids"].get(key), {})
+            add(status, key, basis=reason(evidence) or sample["error"] or "")
     for key in sample["broken"]:
         add("broken", key, basis=sample["clean_errors"][key]["title"])
+    drafts = {case_id: key for key, case_id in sample["case_ids"].items()}
+    for case_id in sample.get("unrepeatable", []):
+        evidence = sample["recheck_errors"].get(case_id, {})
+        add("unrepeatable", drafts.get(case_id, case_id), basis=reason(evidence))
     return issues
+
+
+def reason(evidence):
+    if evidence.get("missing_vars"):
+        return "缺少变量 " + ", ".join(evidence["missing_vars"])
+    return evidence.get("error") or ", ".join(evidence.get("failed_assertions", []))
