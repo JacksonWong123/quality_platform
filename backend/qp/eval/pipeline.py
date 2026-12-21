@@ -1,11 +1,13 @@
 import asyncio
 import hashlib
 import subprocess
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from time import perf_counter
 
+from pydantic import TypeAdapter
 from pydantic_ai.messages import ModelMessagesTypeAdapter
+from pydantic_ai.usage import RunUsage
 
 from qp.agent.drafts import apply_drafts
 from qp.engine.runner import run
@@ -20,6 +22,7 @@ from qp.eval.sut import ComposeSut
 from qp.eval.tasks import ROOT
 from qp.eval.workspace import Workspace, create_workspace
 
+USAGE = TypeAdapter(RunUsage)
 CLEAN = "clean"
 # A second clean run after every fault: a case failing here broke itself, not via a fault.
 RECHECK = "recheck"
@@ -76,7 +79,7 @@ async def generate(sample, factory, generator, out):
         trace["error"] = sample.error
         if isinstance(exc, GenerationFailure):
             trace["messages"] = ModelMessagesTypeAdapter.dump_python(exc.messages, mode="json")
-            sample.usage = trace["usage"] = asdict(exc.usage)
+            sample.usage = trace["usage"] = USAGE.dump_python(exc.usage, mode="json")
             sample.tools = tool_sequence(exc.messages)
     sample.generation_seconds = perf_counter() - start
     write_json(out / "traces" / f"{sample.id}.json", trace)
