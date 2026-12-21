@@ -27,6 +27,31 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
             "assertions": [{"type": "status_eq", "expected": 201}],
         },
     }
+    fixed = {
+        "key": "fixed",
+        "action": "create",
+        "coverage": "fixed product",
+        "basis": "maximum=99",
+        "case": {
+            "title": "fixed product",
+            "method": "POST",
+            "path": "/orders",
+            "body": {"product": "fixed", "quantity": 99},
+            "assertions": [{"type": "status_eq", "expected": 201}],
+        },
+    }
+    listing = {
+        "key": "listing",
+        "action": "create",
+        "coverage": "list after boundary",
+        "basis": "list",
+        "case": {
+            "title": "list orders",
+            "method": "GET",
+            "path": "/orders",
+            "assertions": [{"type": "json_eq", "path": "data.total", "expected": 1}],
+        },
+    }
     task = EvalTask(
         id="boundary",
         module="order",
@@ -57,14 +82,24 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
 
     sut = Controller()
 
+    placed = set()
+
     def handler(request):
         if request.url.path == "/openapi.json":
             return httpx.Response(200, json=json.loads(FIXTURE.read_text()))
         assert request.url.path == "/orders"
-        assert json.loads(request.content)["quantity"] == 99
-        return httpx.Response(
-            400 if sut.history[-1] else 201, json={"data": {"id": 1, "account_id": 1}}
-        )
+        faulty = sut.history[-1] == "reject_99"
+        if request.method == "GET":
+            # The fault leaves the list empty: visible outside POST /orders only.
+            return httpx.Response(200, json={"data": {"total": 0 if faulty else 1}})
+        body = json.loads(request.content)
+        assert body["quantity"] == 99
+        if body["product"] == "fixed":
+            # A fixed product can only be ordered once: the case cannot be rerun.
+            status = 409 if "fixed" in placed else 201
+            placed.add("fixed")
+            return httpx.Response(status, json={"data": {"id": 2, "account_id": 1}})
+        return httpx.Response(400 if faulty else 201, json={"data": {"id": 1, "account_id": 1}})
 
     model, _ = script(
         []
@@ -72,7 +107,7 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
         else [
             ("list_cases", {}),
             ("get_endpoint_spec", {"method": "POST", "path": "/orders"}),
-            {"summary": "boundary", "covered": [], "drafts": [draft]},
+            {"summary": "boundary", "covered": [], "drafts": [draft, fixed, listing]},
         ]
     )
     out = tmp_path / "results"
@@ -93,7 +128,8 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
             out=out,
         )
     manifest, samples, baseline = read_run(out)
-    assert sut.history == [None, "reject_99", None]
+    # The clean recheck after every fault run adds one more clean configuration.
+    assert sut.history == [None, "reject_99", None, None]
     assert len(baseline) == len(samples) == 1
     assert manifest["notes"] == {"reject_99": "n"}
     sample = samples[0]
@@ -103,7 +139,17 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
         assert sample["error_stage"] == "generation_error"
         assert any(i["event"] == "generation_error" for i in sample["issues"])
     else:
+        ids = sample["case_ids"]
         assert sample["hits"] == ["q99"]
-        assert sample["draft_status"] == {"boundary": "pass"}
-        assert manifest["matrix"]["reject_99"]["added"]
+        assert sample["draft_status"] == {"boundary": "pass", "fixed": "pass", "listing": "pass"}
+        # The fixed order fails every run after the first one, the recheck included.
+        assert sample["unrepeatable"] == [ids["fixed"]]
+        assert sample["recheck_errors"][ids["fixed"]]["http_status"] == 409
+        assert sample["metrics"]["unrepeatable"] == 1
+        assert sample["detections"]["reject_99"] == [ids["boundary"]]
+        assert sample["indirect"]["reject_99"] == [ids["listing"]]
+        assert any(i["event"] == "unrepeatable" for i in sample["issues"])
+        row = manifest["matrix"]["reject_99"]
+        assert (row["added"], row["indirect"]) == (True, 0)
+        assert set(sample["run_ids"]) == {"clean", "reject_99", "recheck"}
         assert sample["tools"] == ["list_cases", "get_endpoint_spec(POST /orders)"]

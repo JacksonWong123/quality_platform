@@ -11,6 +11,12 @@ class Bug(Model):
     source: str
     implemented: bool = True
     note: str | None = None
+    # Other endpoints where the fault becomes visible, e.g. a read after a lost write.
+    observed_at: list[str] = []
+
+
+def scope(bug):
+    return {*bug.endpoints, *bug.observed_at}
 
 
 def load_catalog(path=ROOT / "evals/bugs.yaml"):

@@ -89,3 +89,25 @@ def test_report_explains_matrix_and_notes(tmp_path):
     report = (run / "report.md").read_text()
     assert "该任务自己的种子没有检出" in report
     assert "- `reuse`：对应 U 点，按规则不可检出" in report
+    # Results written before the recheck existed have no indirect column data.
+    assert "| reuse | 否 | 0/1 | — | 0/1 (0.0%) | 否 | — |" in report
+    assert "| 不可重复执行 | 0 |" in report
+
+
+def test_report_shows_indirect_and_unrepeatable(tmp_path):
+    import json
+
+    run = result_dir(tmp_path / "run", True)
+    samples = [json.loads(line) for line in (run / "samples.jsonl").read_text().splitlines()]
+    samples[0]["metrics"]["unrepeatable"] = 2
+    write_lines(run / "samples.jsonl", samples)
+    manifest = json.loads((run / "manifest.json").read_text())
+    row = {"seed": False, "hits": 0, "repeats": 1, "reference": 0, "added": False}
+    manifest["matrix"] = {"list_leak": row | {"off_target": [], "indirect": 1}}
+    write_json(run / "manifest.json", manifest)
+    render_report(run, tmp_path / "labels.yaml")
+    report = (run / "report.md").read_text()
+    assert "| 开关 | 仅已有 | 已有 + 草稿 | 间接检出 | 参考答案 | 新增检出 | 非目标任务 |" in report
+    assert "| list_leak | 否 | 0/1 | 1/1 | 0/1 (0.0%) | 否 | — |" in report
+    assert "| 不可重复执行 | 2 |" in report
+    assert "`observed_at`" in report

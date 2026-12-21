@@ -42,6 +42,7 @@ def render_report(directory, labels_path=LABELS):
         lines.append(f"| {title} | {ratio(counts[key], counts[total])} |")
     for title, key in [
         ("误报", "false_positives"),
+        ("不可重复执行", "unrepeatable"),
         ("破坏已有用例", "broken"),
         ("模型请求", "requests"),
         ("Token", "tokens"),
@@ -65,8 +66,8 @@ def render_report(directory, labels_path=LABELS):
         "",
         "## 缺陷检出矩阵",
         "",
-        "| 开关 | 仅已有 | 已有 + 草稿 | 参考答案 | 新增检出 | 非目标任务 |",
-        "|---|---|---|---|---|---|",
+        "| 开关 | 仅已有 | 已有 + 草稿 | 间接检出 | 参考答案 | 新增检出 | 非目标任务 |",
+        "|---|---|---|---|---|---|---|",
     ]
     for bug, row in manifest["matrix"].items():
         n = row["repeats"]
@@ -75,17 +76,22 @@ def render_report(directory, labels_path=LABELS):
             if row["reference"] is not None
             else "—"
         )
+        indirect = f"{row['indirect']}/{n}" if row.get("indirect") else "—"
         lines.append(
-            f"| {bug} | {'是' if row['seed'] else '否'} | {row['hits']}/{n} | "
+            f"| {bug} | {'是' if row['seed'] else '否'} | {row['hits']}/{n} | {indirect} | "
             f"{reference} | "
             f"{'是' if row['added'] else '否'} | {', '.join(row['off_target']) or '—'} |"
         )
     for bug in manifest["unavailable"]:
-        lines.append(f"| {bug} | 未运行 | 未运行 | 未运行 | — | — |")
+        lines.append(f"| {bug} | 未运行 | 未运行 | — | 未运行 | — | — |")
     lines += [
         "",
         "「仅已有」：任一任务的种子用例检出。「新增检出」：某个任务加入草稿后检出，"
         "而该任务自己的种子没有检出。",
+        "",
+        "只有开关影响的接口（`bugs.yaml` 的 `endpoints` 和 `observed_at`）上的失败才算检出；"
+        "「间接检出」：只有其他接口上的用例失败的重复次数，不计入其他各列。"
+        "开关全部跑完后会再做一次无缺陷运行，届时不通过的用例记为「不可重复执行」，不参与检出。",
     ]
     if notes := manifest.get("notes"):
         lines += ["", *(f"- `{bug}`：{note}" for bug, note in notes.items())]
