@@ -2,7 +2,40 @@ import asyncio
 import os
 from typing import Protocol
 
+from sqlalchemy import MetaData, text
+from sqlalchemy.engine import make_url
+
+from qp.config import Settings
+from qp.db.session import make_engine
 from qp.eval.tasks import ROOT
+
+
+def checked_url(database_url):
+    url = make_url(database_url)
+    if not (url.database or "").endswith("_eval") or url.database in {
+        "qp_eval",
+        make_url(Settings().eval_database_url).database,
+    }:
+        raise ValueError("QP_EVAL_SUT_DATABASE_URL must name a separate _eval database")
+    return url
+
+
+async def reset_database(database_url):
+    url = checked_url(database_url)
+    engine = make_engine(url)
+
+    def drop_tables(conn):
+        if conn.scalar(text("SELECT DATABASE()")) != url.database:
+            raise ValueError("connected SUT database differs from URL")
+        schema = MetaData()
+        schema.reflect(conn, resolve_fks=False)
+        schema.drop_all(conn)
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(drop_tables)
+    finally:
+        await engine.dispose()
 
 
 class SutController(Protocol):
@@ -38,10 +71,16 @@ class ComposeSut(ExternalSut):
     def __init__(self, base_url, client, execute=compose):
         super().__init__(base_url, client)
         self.execute = execute
+        self.database_url = Settings().eval_sut_database_url
 
     async def configure(self, bug, *, restore=False):
         env = dict(os.environ, SUT_BUGS=bug or "")
+        env.pop("SUT_DATABASE_URL", None)
         if not restore:
+            url = checked_url(self.database_url)
+            if url.host in {"localhost", "127.0.0.1", "::1"}:
+                url = url.set(host="mysql", port=3306)
+            env["SUT_DATABASE_URL"] = url.render_as_string(hide_password=False)
             env["SUT_PBKDF2_ITERATIONS"] = "1000"
         await self.execute(
             ["docker", "compose", "up", "-d", "--wait", "--force-recreate", "--no-deps", "sut"],

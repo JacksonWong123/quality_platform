@@ -140,6 +140,12 @@ uv run qp eval compare ../evals/results/reference ../evals/results/comparison
 
 `QP_EVAL_DATABASE_URL` 默认连接本地 MySQL 的 `qp_eval`，启动时迁移，`--fresh` 清空该评测库的平台数据。已有 MySQL 数据卷需要具备仓库初始化 SQL 中的 `qp_eval` 库及授权。`--sut external --bugs none` 可对正在运行的无缺陷练习 SUT 做覆盖评测。真实模型使用阶段 2 的模型配置。评测期间应独占 SUT。
 
+Compose 模式每轮开始前清空并重建独立的 SUT 库 `shop_eval`，一轮内所有开关和复跑共用数据，最后恢复开发库 `shop`。`QP_EVAL_SUT_DATABASE_URL` 默认是 `mysql+asyncmy://qp:qp@127.0.0.1:3306/shop_eval`，必须指向独立的 `_eval` 库。已有卷在仓库根目录执行一次以下命令补建库和授权。external 模式不会清库，需要自行准备干净的数据。
+
+```sh
+docker compose exec -T mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"' < docker/mysql/init/01-databases.sql
+```
+
 任务 YAML 中的 `seed` 相对任务文件解析。`points` 定义待覆盖请求，`covered` 记录已有覆盖，`reference` 保存用于自检的 CaseDraft 列表。标题锚点 `@title:标题` 在各工作区解析为新的 UUID。文档写明的场景用 `documented`，可推断的场景用 `implied`，待确认场景用 `unspecified` 并列出允许的状态无关断言。参考答案和模型输出使用同一匹配器。
 
 每次运行在 `evals/results/` 下生成清单、逐样本 JSONL、种子结果、轨迹和 Markdown 报告。人工复核写入 `evals/labels.yaml`，选定的结果可复制到 `evals/baselines/`。报告的检出矩阵只计同一条用例在无缺陷配置通过、切换开关后断言失败的记录，且这条用例请求的是开关影响的接口：`bugs.yaml` 的 `endpoints`，加上能看到开关效果的 `observed_at`（例如改单没保存，要靠之后的查单发现）。其他接口上的失败记为「间接检出」，单独成列，不计入其他各列。所有开关跑完后会再做一次无缺陷运行；第一次通过、这次不通过的用例记为「不可重复执行」（通常是用了固定数据，第二次运行就冲突），不参与检出，归因预分类为「依赖准备错误」，参考答案模式下出现即返回 1。「新增检出」按任务比较：任务加入草稿后检出、而它自己的种子没有检出才算。`bugs.yaml` 的 `note` 显示在矩阵下方，用来说明按规则检不出的开关。目录中 `implemented: false` 的条目保留为未运行，完整参考验收对此返回 1。参数、服务或数据库错误返回 2。

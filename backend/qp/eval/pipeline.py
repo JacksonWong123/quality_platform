@@ -19,7 +19,7 @@ from qp.eval.generators import GenerationFailure, ReferenceGenerator
 from qp.eval.match import assess
 from qp.eval.metrics import draft_metrics, matrix, split_detections, unrepeatable
 from qp.eval.results import write_json, write_lines
-from qp.eval.sut import ComposeSut
+from qp.eval.sut import ComposeSut, reset_database
 from qp.eval.tasks import ROOT
 from qp.eval.workspace import Workspace, create_workspace
 
@@ -232,6 +232,8 @@ async def evaluate(
     if any(out.iterdir()):
         raise ValueError(f"result directory must be empty: {out}")
     (out / "traces").mkdir()
+    if isinstance(controller, ComposeSut):
+        await reset_database(controller.database_url)
     try:
         health = await controller.configure(None)
         verify_catalog(catalog, health)
