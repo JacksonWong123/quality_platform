@@ -8,7 +8,7 @@ from uuid import uuid4
 from pydantic import Field, JsonValue, PrivateAttr, field_validator, model_validator
 from ruamel.yaml import YAML
 
-from qp.agent.drafts import DraftSet, validate_drafts
+from qp.agent.drafts import DraftSet, long_literal_errors, validate_drafts
 from qp.engine.models import Model
 from qp.io.cases_yaml import parse_document
 
@@ -285,6 +285,8 @@ def check_tasks(tasks, bugs, fixture=FIXTURE):
         seed = task.seed_cases()
         drafts = task.reference_set(seed)
         errors, warnings = validate_drafts(drafts, seed, ops)
+        # References must pass the generator's own output check.
+        errors += long_literal_errors(drafts)
         if errors or any("缺少上游变量" in w for w in warnings):
             raise ValueError(f"{task.id}: {errors + warnings}")
         facts = reference_facts(seed, drafts.drafts)

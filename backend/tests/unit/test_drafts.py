@@ -93,3 +93,23 @@ def test_warnings_respect_final_order():
     assert not errors
     assert len(warnings) == 3
     assert all(any(term in w for w in warnings) for term in ("重复", "missing", "覆盖"))
+
+
+def test_long_literal_errors_only_cover_inputs_and_expected_values():
+    from qp.agent.drafts import long_literal_errors
+
+    case = {
+        "title": "t" * 200,
+        "method": "POST",
+        "path": "/orders",
+        "notes": "n" * 300,
+        "headers": {"X": "h" * 99},
+        "body": {"ok": "{{text:300}}", "mixed": "x" * 100 + "{{run_id}}", "short": "y" * 99},
+        "assertions": [{"type": "json_eq", "path": "data.r", "expected": ["z" * 120]}],
+    }
+    drafts = batch(draft(case=case, basis="b" * 300, confirmation_note=None))
+    errors = long_literal_errors(drafts)
+    assert [e.split(" ")[0] for e in errors] == [
+        "d1.case.body.mixed",
+        "d1.case.assertions[0].expected[0]",
+    ]

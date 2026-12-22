@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from qp.db.models import Case, Endpoint, Module
 from qp.engine.models import CaseSpec, Model
-from qp.engine.render import placeholders
+from qp.engine.render import GENERATED, PLACEHOLDER, placeholders
 
 
 class CaseDraft(Model):
@@ -103,6 +103,39 @@ def requires(case):
     values = [case.path_params, case.query, case.headers, case.body]
     values.extend(getattr(rule, "expected", None) for rule in case.assertions)
     return placeholders(values)
+
+
+LONG_LITERAL = 100
+
+
+def literal_strings(value, path):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from literal_strings(child, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from literal_strings(child, f"{path}[{index}]")
+    elif isinstance(value, str):
+        yield path, len(PLACEHOLDER.sub("", GENERATED.sub("", value)))
+
+
+def long_literal_errors(draft_set: DraftSet):
+    """Hand-written long strings in request inputs or expected values; explanations are exempt."""
+    errors = []
+    for draft in draft_set.drafts:
+        case = draft.case
+        fields = {name: getattr(case, name) for name in ("path_params", "query", "headers", "body")}
+        for index, rule in enumerate(case.assertions):
+            if hasattr(rule, "expected"):
+                fields[f"assertions[{index}].expected"] = rule.expected
+        for name, value in fields.items():
+            for path, length in literal_strings(value, f"{draft.key}.case.{name}"):
+                if length >= LONG_LITERAL:
+                    errors.append(
+                        f"{path} 含 {length} 个手写字符，"
+                        "请改用 {{text:N}} 或 {{email:N}} 生成恰好 N 个字符"
+                    )
+    return errors
 
 
 def validate_drafts(draft_set: DraftSet, module_cases: list[CaseSpec], endpoints):
