@@ -143,9 +143,13 @@ uv run qp eval run --model reference --repeat 1 --out ../evals/results/reference
 uv run qp eval run --model deepseek-flash --only order-qty-boundary,account-email --repeat 1
 uv run qp eval report ../evals/results/reference
 uv run qp eval review ../evals/results/reference
-uv run qp eval audit ../evals/results/reference --n 20 --seed 123
-uv run qp eval compare ../evals/results/reference ../evals/results/comparison
+uv run qp eval audit ../evals/results/comparison --by <抽查人> --n 20 --seed 123
+uv run qp eval compare ../evals/results/baseline ../evals/results/comparison
 ```
+
+报告第一节是「可信度」：有效样本数、生成失败（区分模型和框架原因）、未判定的点、参考答案自检、匹配器抽查和已确认的非模型条目，最后给出「可用于对比」「待人工抽查」或「不可用」。框架原因的生成失败、未判定的点超过 3 个、参考答案自检未通过、抽查人缺失或不是人工，都会判为不可用。模型运行至少要有 20 条人工抽查才算可用，参考答案运行不需要抽查。之后依次是场景覆盖、缺陷检出、草稿质量、成本、归因和样本明细。
+
+`compare` 要求两边的任务定义相同，否则报错，提示先用当前任务重评分两边；`--allow-task-diff` 只输出警告。每个点按 3 次重复里的命中次数比较，变化不少于 2 次才列为变化，变化 1 次归入噪声范围。任一边可信度为不可用时，结果开头会标明不可用于结论。
 
 `QP_EVAL_DATABASE_URL` 默认连接本地 MySQL 的 `qp_eval`，启动时迁移，`--fresh` 清空该评测库的平台数据。已有 MySQL 数据卷需要具备仓库初始化 SQL 中的 `qp_eval` 库及授权。`--sut external --bugs none` 可对正在运行的无缺陷练习 SUT 做覆盖评测。真实模型使用阶段 2 的模型配置。评测期间应独占 SUT。
 
@@ -157,9 +161,11 @@ docker compose exec -T mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"' < doc
 
 ### 重评分和人工复核
 
-在 `backend/` 中执行以下命令，输入目录须为完整的一轮结果，输出目录须为空。新版结果包含 `executions.jsonl`，存放无缺陷首轮和复跑记录。重评分使用当前任务和匹配器，复用原检出矩阵，不调用模型或执行用例。`bugs.yaml` 哈希发生变化时会拒绝重评分。
+在 `backend/` 中执行以下命令，输入目录须为完整的一轮结果，输出目录须为空。新版结果包含 `executions.jsonl`，存放无缺陷首轮和复跑记录。重评分使用当前任务和匹配器，复用原有检出，不调用模型或执行用例。`bugs.yaml` 哈希发生变化时会拒绝重评分。`report`、`compare` 和 `labels` 只读当前格式（`samples.jsonl` 的 `schema_version` 为 2），旧结果须先重评分。重评分会分配新的运行 ID，并在 `rescored.from_id` 记下来源。运行之后改过的参考答案不会被重新执行，这些任务列在 `stale_references` 中，不参与参考答案自检，由 CI 的 `eval-reference` 验证。
 
 v1 已用旧开关完成重评分并[归档](../evals/baselines/deepseek-flash-v1/report.md)。v2 起，`status_unvalidated` 对所有整数按 ENUM 序号处理，`order-status/status-2` 同步接受任意整数。当前版本重评 v1 会返回退出码 2。跨版本对比使用归档的 v1 和重评分后的 v2。
+
+以下两段是旧指标下的记录；v2 受框架问题影响，已由 v2b 取代，见 [评测可靠性方案](../docs/阶段3B-评测可靠性方案.md)。
 
 **v1 → v2（每任务三次）。** 两版各有一条草稿用整数 1 测 status，评分定义放宽后命中从 0/3 变为 1/3。v2 运行后，三个跨账号订单待确认点的 `allow` 又放宽为允许检查 `error` 及其子路径存在。同一批 v2 草稿重评后，待确认准确率从 8/15 升至 11/15（v1 为 9/15），稳定命中从 38/76 升至 41/76（v1 为 46/76）。检出矩阵在这次重评前后相同。
 
@@ -171,7 +177,11 @@ dest=${src}-rescored
 uv run qp eval rescore "$src" --out "$dest"
 ```
 
-直接复核原始运行时使用下面的 `dest`。复核重评分结果时沿用上一步的 `dest`。重评分保留运行 ID，两份报告共享同一组人工标注。
+直接复核原始运行时使用下面的 `dest`。复核重评分结果时沿用上一步的 `dest`，先用 `labels migrate` 把来源运行的标注带过来：能对应上的旧条目（同 ID，或原先按草稿拆开的 `weak`、`hedged` 等并入对应点的 `miss`）映射到新类别，带上原备注，全部标为待确认；对应不上的旧条目只在终端列出。
+
+```sh
+uv run qp eval labels migrate "$dest" --out "$dest/review.yaml"
+```
 
 ```sh
 dest=../evals/results/deepseek-flash-v2
@@ -180,10 +190,10 @@ uv run qp eval labels export "$dest" --out "$dest/review.yaml"
 uv run qp eval labels export "$dest" --out "$dest/review.yaml" --merge "$dest/review.yaml"
 # 逐条复核后再导入，并独立抽查匹配器
 uv run qp eval labels import "$dest" "$dest/review.yaml"
-uv run qp eval audit "$dest" --n 20 --seed 123
+uv run qp eval audit "$dest" --by <抽查人> --n 20 --seed 123
 ```
 
-导出只包含未确认项，已有文件不会被覆盖。对照 `trace` 检查草稿和执行依据，在 `category` 和 `note` 中填写类别与理由，保留建议来源 `suggested_by`。类别可取文档未说明、工具上下文不全、未遵循上下文、模型编造预期、草稿结构错误、依赖准备错误、评测规则误判。导入会先校验运行 ID、条目 ID 和类别，仅把 `confirmed: true` 的项目写入 `evals/labels.yaml` 并更新报告。独立抽查结果单独计入一致率。
+导出只包含未确认项，已有文件不会被覆盖。对照 `trace` 检查草稿和执行依据，在 `category` 和 `note` 中填写类别与理由，保留建议来源 `suggested_by`。类别分两层。责任在模型的有：未想到隐含场景、没用好上下文、过度保守（能推出预期却只标待确认）、编造预期、用例写错（结构、依赖、数据准备）；责任不在模型的有：评测规则误判（任务定义或匹配器）、框架或工具问题（生成校验、工具、SUT 数据）。旧标注的类别显示时自动映射到新类别。导入会先校验运行 ID、条目 ID 和类别，仅把 `confirmed: true` 的项目写入 `evals/labels.yaml` 并更新报告。独立抽查结果单独计入一致率，`--by` 记下抽查人。
 
 模型认证、配额、模型不存在或 HTTP 401、402、403 错误会中止整轮评测。进行中的生成结束后恢复 SUT，退出码为 2。目录中保留轨迹，不生成清单和报告。重新运行时使用新的空目录。
 
@@ -191,4 +201,4 @@ uv run qp eval audit "$dest" --n 20 --seed 123
 
 任务 YAML 中的 `seed` 相对任务文件解析。`points` 定义待覆盖请求，`covered` 记录已有覆盖，`reference` 保存用于自检的 CaseDraft 列表。标题锚点 `@title:标题` 在各工作区解析为新的 UUID。文档写明的场景用 `documented`，可推断的场景用 `implied`，待确认场景用 `unspecified` 并列出允许的状态无关断言。参考答案和模型输出使用同一匹配器。
 
-每次运行在 `evals/results/` 下生成清单、逐样本 JSONL、种子结果、轨迹和 Markdown 报告。人工复核写入 `evals/labels.yaml`，选定的结果可复制到 `evals/baselines/`。报告的检出矩阵只计同一条用例在无缺陷配置通过、切换开关后断言失败的记录，且这条用例请求的是开关影响的接口：`bugs.yaml` 的 `endpoints`，加上能看到开关效果的 `observed_at`（例如改单没保存，要靠之后的查单发现）。其他接口上的失败记为「间接检出」，单独成列，不计入其他各列。所有开关跑完后会再做一次无缺陷运行；第一次通过、这次不通过的用例记为「不可重复执行」（通常是用了固定数据，第二次运行就冲突），不参与检出，归因预分类为「依赖准备错误」，参考答案模式下出现即返回 1。「新增检出」按任务比较：任务加入草稿后检出、而它自己的种子没有检出才算。`bugs.yaml` 的 `note` 显示在矩阵下方，用来说明按规则检不出的开关。目录中 `implemented: false` 的条目保留为未运行，完整参考验收对此返回 1。参数、服务或数据库错误返回 2。
+每次运行在 `evals/results/` 下生成清单、逐样本 JSONL、种子结果、轨迹和 Markdown 报告。人工复核写入 `evals/labels.yaml`，选定的结果可复制到 `evals/baselines/`。每个点每次重复只有一个结果，取相关草稿中最好的：命中、预期错误、断言不足、未标待确认、未判定、未执行（草稿被跳过或出错）、未起草。每个没命中的点只出一条归因条目；跳过的草稿并到它所依赖的失败草稿下；生成失败只出一条。检出只计同一条用例在无缺陷配置通过、切换开关后断言失败的记录，且这条用例请求的是开关影响的接口：`bugs.yaml` 的 `endpoints`，加上能看到开关效果的 `observed_at`（例如改单没保存，要靠之后的查单发现）。其他接口上的失败记为「间接检出」，写在说明列，不计入草稿新增。所有开关跑完后会再做一次无缺陷运行；第一次通过、这次不通过的用例记为「不可重复执行」（通常是用了固定数据，第二次运行就冲突），不参与检出，归因预分类为「用例写错」，参考答案模式下出现即返回 1。「草稿新增」按任务比较：任务加入草稿后检出、而它自己的种子没有检出才算；核心指标「草稿新增检出」是种子都没检出的开关中，草稿检出的「开关 × 重复」比例。「非目标任务」只看草稿用例的检出。`bugs.yaml` 的 `note` 显示在说明列，用来说明按规则检不出的开关。目录中 `implemented: false` 的条目保留为未运行，完整参考验收对此返回 1。参数、服务或数据库错误返回 2。

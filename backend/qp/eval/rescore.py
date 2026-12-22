@@ -12,6 +12,7 @@ from qp.db.session import make_engine
 from qp.engine.models import CaseSpec
 from qp.eval.executions import LEGACY_CATALOG, RunRecord, catalog_hash, recover
 from qp.eval.facts import execution_facts
+from qp.eval.metrics import matrix
 from qp.eval.pipeline import CLEAN, RECHECK, Sample, analyze, reference_failures, task_hash
 from qp.eval.report import render_report
 from qp.eval.results import read_run, write_json, write_lines
@@ -100,11 +101,23 @@ async def restore_run(source, tasks, factory=None):
         return restore_sample(source, definitions[row["task"]], row, runs)
 
     baseline = {b["task"]: restore(b) for b in bases}
+    changed = []
 
     def score(rows):
-        return [analyze(restore(row), baseline[row["task"]]) for row in rows]
+        scored = []
+        for row in rows:
+            sample = restore(row)
+            if sample.repeat < 0:
+                current = sample.task.reference_set(sample.workspace.seed).drafts
+                if [d.model_dump() for d in current] != [d.model_dump() for d in sample.drafts]:
+                    changed.append(sample.task.id)
+            scored.append(analyze(sample, baseline[row["task"]]))
+        return scored
 
-    return manifest, records, bases, score(samples), score(references)
+    rows, refs = score(samples), score(references)
+    # References edited since the run were not executed here; CI's live run checks them.
+    manifest = manifest | {"stale_references": sorted(changed)}
+    return manifest, records, bases, rows, refs
 
 
 async def rescore(source, out, tasks, factory=None):
@@ -118,17 +131,24 @@ async def rescore(source, out, tasks, factory=None):
     manifest, records, bases, samples, references = await restore_run(source, tasks, factory)
     manifest["tasks"] = {name: task_hash(definitions[name]) for name in manifest["tasks"]}
     manifest["catalog"] = fingerprint
+    now = datetime.now(UTC)
+    # A rescored run gets its own id so labels confirmed on the source are not reused unseen.
     manifest["rescored"] = {
         "from": str(source),
+        "from_id": manifest["id"],
         "git_sha": (
             await asyncio.to_thread(
                 subprocess.check_output, ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
             )
         ).strip(),
-        "at": datetime.now(UTC).isoformat(),
+        "at": now.isoformat(),
     }
-    if manifest["model"] == "reference":
-        manifest["reference_failures"] = reference_failures(samples, bases, manifest["bugs"])
+    manifest["id"] = now.strftime("%Y%m%dT%H%M%S.%fZ")
+    stale = set(manifest["stale_references"])
+    checked = samples if manifest["model"] == "reference" else references
+    checked = [row for row in checked if row["task"] not in stale]
+    manifest["reference_failures"] = reference_failures(checked, bases, manifest["bugs"])
+    manifest["matrix"] = matrix(manifest["bugs"], samples, bases, manifest["model"], references)
     out.mkdir(parents=True, exist_ok=True)
     shutil.copytree(source / "traces", out / "traces")
     write_lines(

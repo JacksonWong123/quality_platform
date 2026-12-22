@@ -150,7 +150,7 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
         assert sample["indirect"]["reject_99"] == [ids["listing"]]
         assert any(i["event"] == "unrepeatable" for i in sample["issues"])
         row = manifest["matrix"]["reject_99"]
-        assert (row["added"], row["indirect"]) == (True, 0)
+        assert (row["added"], row["added_hits"], row["indirect"]) == (True, 1, 0)
         assert set(sample["run_ids"]) == {"clean", "reject_99", "recheck"}
         assert sample["tools"] == ["list_cases", "get_endpoint_spec(POST /orders)"]
 
@@ -167,8 +167,14 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
         updated, rows, bases = read_run(new)
         assert bases == baseline
         assert updated["rescored"]["from"] == str(out)
+        # A rescored run is labelled apart from its source.
+        assert updated["rescored"]["from_id"] == manifest["id"] != updated["id"]
+        # The model run checks its reference corpus, which no longer hits the changed point.
+        assert manifest["reference_failures"] == []
+        assert updated["reference_failures"] == ["boundary-reference"]
         assert updated["matrix"] == manifest["matrix"]
         assert updated["tasks"] != manifest["tasks"]
+        assert updated["stale_references"] == []
         assert rows[0]["hits"] == []
         assert rows[0]["detections"] == sample["detections"]
         if use_db:

@@ -29,7 +29,7 @@ from qp.eval.generators import (
 )
 from qp.eval.match import assess
 from qp.eval.metrics import draft_metrics, matrix, split_detections, unrepeatable
-from qp.eval.results import write_json, write_lines
+from qp.eval.results import SCHEMA_VERSION, write_json, write_lines
 from qp.eval.sut import ComposeSut, reset_database
 from qp.eval.tasks import ROOT
 from qp.eval.workspace import Workspace, create_workspace
@@ -39,7 +39,6 @@ CLEAN = "clean"
 # A second clean run after every fault: a case failing here broke itself, not via a fault.
 RECHECK = "recheck"
 # Sample rows carry point outcomes, sample state and skip roots from version 2 on.
-SCHEMA_VERSION = 2
 
 
 @dataclass
@@ -333,7 +332,8 @@ async def evaluate(
     references = [analyze(s, by_task[s.task.id]) for s in work if s.repeat < 0]
     if references:
         write_lines(out / "reference.jsonl", references)
-    failed = reference_failures(samples, baselines, bugs)
+    # A model run checks the reference corpus it ran alongside the drafts.
+    failed = reference_failures(samples if model == "reference" else references, baselines, bugs)
     write_lines(out / "executions.jsonl", (r.model_dump() for s in work for r in s.records))
     manifest = {
         "id": run_id,
@@ -344,7 +344,7 @@ async def evaluate(
         "tasks": {t.id: task_hash(t) for t in tasks},
         "bugs": bugs,
         "unavailable": unavailable,
-        "reference_failures": failed if model == "reference" else [],
+        "reference_failures": failed,
         "duration_seconds": perf_counter() - started,
         "usage": {
             key: sum(s["usage"].get(key, 0) for s in samples)

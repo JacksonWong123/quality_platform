@@ -28,26 +28,110 @@ def draft_metrics(case_ids, clean, ordinary, matches, unstable=()):
     }
 
 
-def aggregate(samples):
-    counts = Counter()
-    stable = defaultdict(list)
+KINDS = ("documented", "implied", "unspecified")
+AUDIT_SIZE = 20
+UNKNOWN_LIMIT = 3
+USABLE, PENDING, UNUSABLE = "可用于对比", "待人工抽查", "不可用"
+
+
+def coverage(samples):
+    """Point outcomes per point kind, counted over point x repeat, plus points hit every time."""
+    rows = {kind: Counter() for kind in KINDS}
+    hits = defaultdict(list)
     for s in samples:
-        counts.update(s["metrics"])
-        counts["broken"] += len(s["broken"])
-        counts["requests"] += s["usage"].get("requests", 0)
-        counts["tokens"] += sum(s["usage"].get(k, 0) for k in ("input_tokens", "output_tokens"))
         for point, kind in s["points"].items():
-            counts[kind] += 1
-            hit = point in s["hits"]
-            counts[kind + "_hit"] += hit
-            stable[s["task"], point].append(hit)
-            if kind == "unspecified" and any(
-                m["point"] == point and m["result"] != "unknown" for m in s["matches"]
-            ):
-                counts["unspecified_seen"] += 1
-    counts["stable"] = sum(all(v) for v in stable.values())
-    counts["points"] = len(stable)
+            outcome = s["outcomes"][point]["outcome"]
+            rows[kind]["total"] += 1
+            rows[kind][outcome] += 1
+            hits[kind, s["task"], point].append(outcome == "hit")
+    for (kind, *_), values in hits.items():
+        rows[kind]["points"] += 1
+        rows[kind]["stable"] += all(values)
+    return rows
+
+
+def quality(samples):
+    """Draft-level problems, with skips and errors counted once per root cause."""
+    counts = Counter()
+    for s in samples:
+        for key in ("non_prerequisite", "false_positives", "duplicates", "unrepeatable"):
+            counts[key] += s["metrics"].get(key, 0)
+        counts["broken"] += len(s["broken"])
+        counts["skipped"] += sum(i["event"] in ("skip", "error") for i in s["issues"])
     return counts
+
+
+def cost(samples):
+    counts = Counter()
+    for s in samples:
+        for key in ("requests", "input_tokens", "output_tokens"):
+            counts[key] += s["usage"].get(key, 0)
+        counts["seconds"] += s.get("generation_seconds", 0)
+    return counts
+
+
+def added_detection(manifest):
+    """(switch x repeat detected by drafts, switch x repeat) over switches no seed detects."""
+    rows = [
+        row
+        for bug, row in manifest["matrix"].items()
+        if not row["seed"] and bug not in manifest.get("stale_bugs", [])
+    ]
+    return sum(row.get("added_hits", row["hits"]) for row in rows), sum(
+        row["repeats"] for row in rows
+    )
+
+
+def trust(manifest, samples, labels):
+    """Whether a run can be compared with others, and what stands in the way."""
+    from qp.eval.attribution import OWNERS, category_name
+
+    states = Counter(s.get("sample_state", "valid") for s in samples)
+    unknown = sum(o["outcome"] == "unknown" for s in samples for o in s["outcomes"].values())
+    review = labels.get("review", {})
+    confirmed = [
+        review[i["id"]]
+        for s in samples
+        for i in s["issues"]
+        if review.get(i["id"], {}).get("confirmed") is True
+    ]
+    audits = labels.get("audit", {})
+    auditors = sorted({str(a.get("by") or "未记录") for a in audits.values()})
+    required = min(AUDIT_SIZE, sum(len(s["matches"]) for s in samples))
+    result = {
+        "samples": len(samples),
+        "valid": states["valid"],
+        "model_failures": states["model_failure"],
+        "framework_failures": states["framework_failure"],
+        "unknown": unknown,
+        "reference_failures": list(manifest.get("reference_failures", [])),
+        "stale_references": list(manifest.get("stale_references", [])),
+        "audited": len(audits),
+        "audit_required": 0 if manifest["model"] == "reference" else required,
+        "agree": sum(a["agree"] for a in audits.values()),
+        "auditors": auditors,
+        "non_model": sum(OWNERS[category_name(c["category"])] == "非模型" for c in confirmed),
+    }
+    reasons = []
+    if result["framework_failures"]:
+        reasons.append(f"框架原因的生成失败 {result['framework_failures']} 个")
+    if unknown > UNKNOWN_LIMIT:
+        reasons.append(f"未判定的点 {unknown} 个，超过 {UNKNOWN_LIMIT}")
+    if result["reference_failures"]:
+        reasons.append(f"参考答案自检未通过 {len(result['reference_failures'])} 项")
+    if audits and any(a == "未记录" or a.lower().startswith("claude") for a in auditors):
+        reasons.append("抽查不是人工独立完成（抽查人：" + "、".join(auditors) + "）")
+    pending = len(audits) < result["audit_required"]
+    result["reasons"] = reasons
+    result["verdict"] = UNUSABLE if reasons else PENDING if pending else USABLE
+    return result
+
+
+def drafted(sample, bug):
+    found = sample["detections"].get(bug) or []
+    if "case_ids" not in sample:
+        return bool(found)
+    return bool(set(found) & set(sample["case_ids"].values()))
 
 
 def matrix(bugs, samples, baselines, model, references=()):
@@ -68,8 +152,13 @@ def matrix(bugs, samples, baselines, model, references=()):
             "reference_repeats": len(groups) if model == "reference" else 1,
             # Credit drafts only where their own task's seed missed the bug.
             "added": any(s["detections"].get(bug) and s["task"] not in seeded for s in samples),
+            "added_hits": sum(
+                any(s["detections"].get(bug) and s["task"] not in seeded for s in group)
+                for group in groups.values()
+            ),
+            # Tasks not aimed at the bug whose drafts (not seeds) detected it anyway.
             "off_target": sorted(
-                {s["task"] for s in samples if s["detections"].get(bug) and bug not in s["targets"]}
+                {s["task"] for s in samples if drafted(s, bug) and bug not in s["targets"]}
             ),
             # Repeats where the fault only broke cases outside its endpoints.
             "indirect": sum(

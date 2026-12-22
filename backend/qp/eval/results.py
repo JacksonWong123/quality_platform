@@ -26,6 +26,19 @@ def read_run(directory):
     return manifest, lines("samples.jsonl"), lines("baseline.jsonl")
 
 
+SCHEMA_VERSION = 2
+
+
+def read_current(directory):
+    """read_run for results in the current sample schema; older ones must be rescored first."""
+    manifest, samples, baselines = read_run(directory)
+    if samples and any(s.get("schema_version") != SCHEMA_VERSION for s in samples):
+        raise ValueError(
+            f"{directory} 是旧版结果格式，请先用 qp eval rescore 按当前任务和规则重评分"
+        )
+    return manifest, samples, baselines
+
+
 def read_labels(path, run_id):
     labels = yaml_format().load(path.read_text()) if path.exists() else {}
     return (labels or {}).get(run_id, {})

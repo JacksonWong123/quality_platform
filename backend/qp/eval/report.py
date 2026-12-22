@@ -2,140 +2,244 @@ import json
 import random
 from collections import Counter
 
-from qp.eval.attribution import CATEGORIES, category_name
-from qp.eval.metrics import aggregate
-from qp.eval.results import read_labels, read_run, save_label
+from qp.eval.attribution import CATEGORIES, OWNERS, category_name
+from qp.eval.evidence import grouped
+from qp.eval.metrics import (
+    AUDIT_SIZE,
+    UNKNOWN_LIMIT,
+    USABLE,
+    added_detection,
+    cost,
+    coverage,
+    quality,
+    trust,
+)
+from qp.eval.results import read_current, read_labels, save_label
 from qp.eval.tasks import ROOT
 
 LABELS = ROOT / "evals/labels.yaml"
-METRICS = (
-    ("文档覆盖", "documented_hit", "documented"),
-    ("推断覆盖", "implied_hit", "implied"),
-    ("待确认准确率", "unspecified_hit", "unspecified"),
-    ("待确认场景覆盖", "unspecified_seen", "unspecified"),
-    ("稳定命中", "stable", "points"),
-    ("重复率", "duplicates", "non_prerequisite"),
-    ("可执行率", "executable", "drafts"),
-)
+KIND_NAMES = {"documented": "文档场景", "implied": "隐含场景", "unspecified": "待确认场景"}
+STATE_NAMES = {
+    "valid": "有效",
+    "model_failure": "生成失败（模型）",
+    "framework_failure": "生成失败（框架）",
+}
 
 
 def ratio(count, total):
     return f"{count}/{total} ({count / total:.1%})" if total else "—"
 
 
-def render_report(directory, labels_path=LABELS):
-    manifest, samples, _ = read_run(directory)
-    counts = aggregate(samples)
-    labels = read_labels(labels_path, manifest["id"])
+def trust_section(result):
+    audit = (
+        "参考答案运行，不需要抽查"
+        if not result["audit_required"]
+        else f"{result['audited']}/{result['audit_required']} 条，一致率 "
+        f"{ratio(result['agree'], result['audited'])}，抽查人 "
+        + ("、".join(result["auditors"]) or "—")
+    )
+    failures = result["reference_failures"]
+    stale = result["stale_references"]
     lines = [
-        f"# AI 助手评测 · {manifest['model']}",
+        "## 可信度",
         "",
-        f"运行 `{manifest['id']}`，提交 `{manifest['git_sha']}`，"
-        f"每个任务重复 {manifest['repeat']} 次，耗时 {manifest['duration_seconds']:.1f} 秒。",
+        f"**结论：{result['verdict']}**"
+        + (f"。{'；'.join(result['reasons'])}" if result["reasons"] else ""),
         "",
-        "## 指标",
+        "| 检查 | 结果 |",
+        "|---|---|",
+        f"| 有效样本 | {result['valid']}/{result['samples']} |",
+        "| 生成失败（模型 / 框架） | "
+        f"{result['model_failures']} / {result['framework_failures']} |",
+        f"| 未判定的点（上限 {UNKNOWN_LIMIT}） | {result['unknown']} |",
+        "| 参考答案自检 | "
+        + ("通过" if not failures else "未通过：" + "、".join(failures))
+        + (
+            f"（{len(stale)} 个任务的参考答案在运行后改过，未重跑，由 CI 的 eval-reference 验证："
+            + "、".join(stale)
+            + "）"
+            if stale
+            else ""
+        )
+        + " |",
+        f"| 匹配器抽查 | {audit} |",
+        f"| 已确认的非模型条目 | {result['non_model']} |",
         "",
-        "| 指标 | 结果 |",
-        "|---|---:|",
+        f"「{USABLE}」要求：框架原因的生成失败为 0，未判定的点不超过 {UNKNOWN_LIMIT} 个，"
+        f"参考答案自检通过，匹配器抽查由人工完成（模型运行至少 {AUDIT_SIZE} 条）。",
     ]
-    for title, key, total in METRICS:
-        lines.append(f"| {title} | {ratio(counts[key], counts[total])} |")
-    for title, key in [
-        ("误报", "false_positives"),
-        ("不可重复执行", "unrepeatable"),
-        ("破坏已有用例", "broken"),
-        ("模型请求", "requests"),
-        ("Token", "tokens"),
-    ]:
-        lines.append(f"| {title} | {counts[key]} |")
-    lines += [
+    return lines
+
+
+def coverage_section(rows):
+    lines = [
+        "## 场景覆盖",
         "",
-        "## 任务明细",
+        "按「点 × 重复」计数。「每次都中」按点计。",
         "",
-        "| 样本 | 命中 | 误报 | 请求 | Token | 生成耗时（秒） | 执行耗时（秒） |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| 场景 | 命中 | 每次都中 | 断言不足 | 预期错误 | 未标待确认 | 未起草 | 未执行 / 未判定 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for s in samples:
-        tokens = sum(s["usage"].get(k, 0) for k in ("input_tokens", "output_tokens"))
+    for kind, name in KIND_NAMES.items():
+        c = rows[kind]
         lines.append(
-            f"| [{s['id']}]({s['trace']}) | {len(s['hits'])}/{len(s['points'])} | "
-            f"{s['metrics']['false_positives']} | {s['usage'].get('requests', 0)} | "
-            f"{tokens} | {s['generation_seconds']:.2f} | {s.get('execution_seconds', 0):.2f} |"
+            f"| {name} | {ratio(c['hit'], c['total'])} | {c['stable']}/{c['points']} | "
+            f"{c['insufficient']} | {c['wrong']} | "
+            f"{c['unflagged'] if kind == 'unspecified' else '—'} | {c['undrafted']} | "
+            f"{c['unexecuted']} / {c['unknown']} |"
         )
     lines += [
         "",
-        "## 缺陷检出矩阵",
-        "",
-        "| 开关 | 仅已有 | 已有 + 草稿 | 间接检出 | 参考答案 | 新增检出 | 非目标任务 |",
-        "|---|---|---|---|---|---|---|",
+        "「断言不足」：起草了，但缺少状态码或关键字段（含只标了待确认）。"
+        "「预期错误」：断言了错误状态码，待确认场景里猜了状态码也算。"
+        "「未执行」：草稿被跳过或出错，没有执行事实。",
     ]
+    return lines
+
+
+def detection_section(manifest):
+    added, total = added_detection(manifest)
+    stale = set(manifest.get("stale_bugs", []))
+    lines = [
+        "## 缺陷检出",
+        "",
+        f"草稿新增检出：{ratio(added, total)}"
+        "（种子用例都没检出的开关中，草稿检出的「开关 × 重复」）",
+        "",
+        "| 开关 | 种子已检出 | 草稿新增 | 参考答案 | 说明 |",
+        "|---|---|---:|---:|---|",
+    ]
+    notes = manifest.get("notes", {})
     for bug, row in manifest["matrix"].items():
         n = row["repeats"]
         reference = (
-            ratio(row["reference"], row.get("reference_repeats", n))
+            f"{row['reference']}/{row.get('reference_repeats', n)}"
             if row["reference"] is not None
             else "—"
         )
-        indirect = f"{row['indirect']}/{n}" if row.get("indirect") else "—"
+        remarks = [notes[bug]] if bug in notes else []
+        if row.get("indirect"):
+            remarks.append(f"间接检出 {row['indirect']}/{n}")
+        if row["off_target"]:
+            remarks.append("非目标任务 " + ", ".join(row["off_target"]))
+        if bug in stale:
+            remarks.insert(0, "开关定义已变，检出已失效，不参与对比")
+        added_hits = row.get("added_hits", row["hits"] if not row["seed"] else 0)
         lines.append(
-            f"| {bug} | {'是' if row['seed'] else '否'} | {row['hits']}/{n} | {indirect} | "
-            f"{reference} | "
-            f"{'是' if row['added'] else '否'} | {', '.join(row['off_target']) or '—'} |"
+            f"| {bug} | {'是' if row['seed'] else '否'} | {added_hits}/{n} | {reference} | "
+            f"{'；'.join(remarks) or '—'} |"
         )
-    for bug in manifest["unavailable"]:
-        lines.append(f"| {bug} | 未运行 | 未运行 | — | 未运行 | — | — |")
+    lines += [f"| {bug} | 未运行 | — | — | — |" for bug in manifest["unavailable"]]
     lines += [
         "",
-        "「仅已有」：任一任务的种子用例检出。「新增检出」：某个任务加入草稿后检出，"
-        "而该任务自己的种子没有检出。",
-        "",
-        "只有开关影响的接口（`bugs.yaml` 的 `endpoints` 和 `observed_at`）上的失败才算检出；"
-        "「间接检出」：只有其他接口上的用例失败的重复次数，不计入其他各列。"
-        "开关全部跑完后会再做一次无缺陷运行，届时不通过的用例记为「不可重复执行」，不参与检出。",
+        "「草稿新增」：某个任务加入草稿后检出、而该任务自己的种子没有检出的重复次数。"
+        "只有开关影响的接口（`bugs.yaml` 的 `endpoints` 和 `observed_at`）上的失败才算检出，"
+        "其他接口上的失败记为间接检出；开关全部跑完后再做一次无缺陷运行，"
+        "届时不通过的用例记为「不可重复执行」，不参与检出。",
     ]
-    if notes := manifest.get("notes"):
-        lines += ["", *(f"- `{bug}`：{note}" for bug, note in notes.items())]
-    confirmed = Counter()
-    unconfirmed = Counter()
+    return lines
+
+
+def quality_section(counts):
+    n = counts["non_prerequisite"]
+    return [
+        "## 草稿质量",
+        "",
+        "| 指标 | 结果 |",
+        "|---|---:|",
+        f"| 非前置草稿 | {n} |",
+        f"| 误报（无缺陷环境下断言失败） | {ratio(counts['false_positives'], n)} |",
+        f"| 跳过或出错（按根因） | {counts['skipped']} |",
+        f"| 重复 | {ratio(counts['duplicates'], n)} |",
+        f"| 不可重复执行 | {counts['unrepeatable']} |",
+        f"| 破坏已有用例 | {counts['broken']} |",
+    ]
+
+
+def cost_section(manifest, counts):
+    return [
+        "## 成本",
+        "",
+        "| 指标 | 结果 |",
+        "|---|---:|",
+        f"| 模型请求 | {counts['requests']} |",
+        f"| 输入 / 输出 Token | {counts['input_tokens']} / {counts['output_tokens']} |",
+        f"| 生成耗时（秒，各样本合计） | {counts['seconds']:.1f} |",
+        f"| 运行总耗时（秒） | {manifest['duration_seconds']:.1f} |",
+    ]
+
+
+def attribution_section(samples, labels):
+    review = labels.get("review", {})
+    confirmed, unconfirmed = Counter(), Counter()
     details = []
     for s in samples:
-        for i in s["issues"]:
-            label = labels.get("review", {}).get(i["id"])
+        for i in grouped(s):
+            label = review.get(i["id"])
             if label and label.get("confirmed") is True:
                 category = category_name(label["category"])
                 confirmed[category] += 1
             else:
                 category = category_name(i["category"])
                 unconfirmed[category] += 1
+            extra = f"（连带 {len(i['affected'])} 条）" if i.get("affected") else ""
             details.append(
-                f"- [{i['id']}]({s['trace']}) · {category} · {i['basis']} · "
-                f"{' → '.join(s['tools'] + ['输出'])}"
+                f"- [{i['id']}]({s['trace']}){extra} · {OWNERS[category]} · {category} · "
+                f"{i['basis']} · {' → '.join(s['tools'] + ['输出'])}"
             )
-    audits = labels.get("audit", {})
-    lines += ["", "## 归因", "", "| 类别 | 已确认 | 仅预分类 |", "|---|---:|---:|"]
-    lines.extend(f"| {c} | {confirmed[c]} | {unconfirmed[c]} |" for c in CATEGORIES)
-    lines += [
+    lines = ["## 归因", "", "| 责任方 | 类别 | 已确认 | 仅预分类 |", "|---|---|---:|---:|"]
+    lines += [f"| {OWNERS[c]} | {c} | {confirmed[c]} | {unconfirmed[c]} |" for c in CATEGORIES]
+    lines += ["", "### 条目（按根因，相关的排在一起）", "", *(details or ["无。"])]
+    return lines
+
+
+def sample_section(samples):
+    lines = [
+        "## 样本明细",
         "",
-        "## 失败条目",
-        "",
-        *(details or ["无。"]),
-        "",
-        "## 匹配器抽查",
-        "",
-        f"一致率 {ratio(sum(a['agree'] for a in audits.values()), len(audits))}",
+        "| 样本 | 状态 | 命中 | 误报 | 请求 | Token | 生成耗时（秒） |",
+        "|---|---|---:|---:|---:|---:|---:|",
     ]
-    if manifest["reference_failures"]:
-        lines += [
-            "",
-            "## 参考答案未通过",
-            "",
-            *("- " + key for key in manifest["reference_failures"]),
-        ]
-    (directory / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for s in samples:
+        tokens = sum(s["usage"].get(k, 0) for k in ("input_tokens", "output_tokens"))
+        lines.append(
+            f"| [{s['id']}]({s['trace']}) | {STATE_NAMES[s['sample_state']]} | "
+            f"{len(s['hits'])}/{len(s['points'])} | {s['metrics'].get('false_positives', 0)} | "
+            f"{s['usage'].get('requests', 0)} | {tokens} | {s['generation_seconds']:.2f} |"
+        )
+    return lines
+
+
+def render_report(directory, labels_path=LABELS):
+    manifest, samples, _ = read_current(directory)
+    labels = read_labels(labels_path, manifest["id"])
+    header = [
+        f"# AI 助手评测 · {manifest['model']}",
+        "",
+        f"运行 `{manifest['id']}`，提交 `{manifest['git_sha']}`，"
+        f"每个任务重复 {manifest['repeat']} 次。",
+    ]
+    if rescored := manifest.get("rescored"):
+        header.append(
+            f"由 `{rescored.get('from_id', manifest['id'])}` 在提交 `{rescored['git_sha']}` "
+            "按当前任务和规则重评分，未重新生成。"
+        )
+    sections = [
+        header,
+        trust_section(trust(manifest, samples, labels)),
+        coverage_section(coverage(samples)),
+        detection_section(manifest),
+        quality_section(quality(samples)),
+        cost_section(manifest, cost(samples)),
+        attribution_section(samples, labels),
+        sample_section(samples),
+    ]
+    text = "\n\n".join("\n".join(section) for section in sections)
+    (directory / "report.md").write_text(text + "\n", encoding="utf-8")
 
 
 def review(directory, labels_path=LABELS, ask=input, show=print):
-    manifest, samples, _ = read_run(directory)
+    manifest, samples, _ = read_current(directory)
     run_id = manifest["id"]
     existing = read_labels(labels_path, run_id).get("review", {})
     for s in samples:
@@ -162,8 +266,8 @@ def review(directory, labels_path=LABELS, ask=input, show=print):
     render_report(directory, labels_path)
 
 
-def audit(directory, n, seed, labels_path=LABELS, ask=input, show=print):
-    manifest, samples, _ = read_run(directory)
+def audit(directory, n, seed, by, labels_path=LABELS, ask=input, show=print):
+    manifest, samples, _ = read_current(directory)
     run_id = manifest["id"]
     existing = read_labels(labels_path, run_id).get("audit", {})
     candidates = [
@@ -182,7 +286,7 @@ def audit(directory, n, seed, labels_path=LABELS, ask=input, show=print):
         answer = ask("同意匹配结果？[y/n] ").lower().strip()
         if answer not in ("y", "n"):
             raise ValueError("请输入 y 或 n")
-        value = {"agree": answer == "y", "note": ask("备注 ")}
+        value = {"agree": answer == "y", "note": ask("备注 "), "by": by}
         if answer == "n":
             value["category"] = "评测规则误判"
         save_label(labels_path, run_id, "audit", key, value)

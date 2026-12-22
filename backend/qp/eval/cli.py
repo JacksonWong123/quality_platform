@@ -128,13 +128,24 @@ def review_command(directory: Path):
 
 
 @app.command("audit")
-def audit_command(directory: Path, n: Positive = 20, seed: int = 0):
-    invoke(audit, directory, n, seed)
+def audit_command(
+    directory: Path,
+    by: Annotated[str, typer.Option(help="抽查人，写进 labels.yaml；可信度要求人工抽查")],
+    n: Positive = 20,
+    seed: int = 0,
+):
+    invoke(audit, directory, n, seed, by)
 
 
 @app.command("compare")
-def compare_command(a: Path, b: Path):
-    typer.echo(invoke(compare, a, b))
+def compare_command(
+    a: Path,
+    b: Path,
+    allow_task_diff: Annotated[
+        bool, typer.Option(help="任务定义不同时仍然比较，只输出警告")
+    ] = False,
+):
+    typer.echo(invoke(compare, a, b, allow_task_diff=allow_task_diff))
 
 
 @app.command("rescore")
@@ -168,6 +179,25 @@ def labels_import(directory: Path, file: Path):
     from qp.eval.labels import import_labels
 
     typer.echo(f"导入 {invoke(import_labels, directory, file)} 条已确认归因")
+
+
+@labels_app.command("migrate")
+def labels_migrate(
+    directory: Path,
+    out: Annotated[Path, typer.Option()],
+    source: Annotated[
+        str | None, typer.Option("--from", help="旧标注所属的运行 id，默认取重评分的来源")
+    ] = None,
+    tasks: Path = TASKS,
+):
+    from qp.eval.labels import migrate_labels
+
+    carried, unmatched = invoke(migrate_labels, directory, out, source, tasks=tasks)
+    typer.echo(f"带入 {carried} 条旧标注，均待确认；写入 {out}")
+    if unmatched:
+        typer.echo(f"对应不上、未导入的旧条目 {len(unmatched)} 条：")
+        for key in unmatched:
+            typer.echo(f"  {key}")
 
 
 regressions_app = typer.Typer(no_args_is_help=True)
