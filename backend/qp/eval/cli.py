@@ -135,3 +135,12 @@ def audit_command(directory: Path, n: Positive = 20, seed: int = 0):
 @app.command("compare")
 def compare_command(a: Path, b: Path):
     typer.echo(invoke(compare, a, b))
+
+
+@app.command("rescore")
+def rescore_command(directory: Path, out: Annotated[Path, typer.Option()], tasks: Path = TASKS):
+    from qp.eval.rescore import rescore
+
+    definitions, _ = invoke(checked, tasks)
+    invoke(asyncio.run, rescore(directory, out, definitions))
+    typer.echo(str(out / "report.md"))

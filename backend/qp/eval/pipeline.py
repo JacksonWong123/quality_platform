@@ -13,6 +13,7 @@ from qp.agent.drafts import apply_drafts
 from qp.engine.runner import run
 from qp.eval.attribution import issues_for, tool_sequence
 from qp.eval.catalog import scope, verify_catalog
+from qp.eval.executions import RunRecord, catalog_hash
 from qp.eval.facts import execution_facts
 from qp.eval.generators import GenerationFailure, ReferenceGenerator
 from qp.eval.match import assess
@@ -41,6 +42,7 @@ class Sample:
     error_stage: str | None = None
     generation_seconds: float = 0.0
     execution_seconds: float = 0.0
+    records: list[RunRecord] = field(default_factory=list)
     run_ids: dict = field(default_factory=dict)
     clean_errors: dict = field(default_factory=dict)
     clean: dict = field(default_factory=dict)
@@ -112,6 +114,8 @@ async def execute(sample, factory, client, base_url, key):
     sample.execution_seconds += perf_counter() - started
     sample.run_ids[key] = summary.id
     sample.runs[key] = {r.case_id: r.status for r in summary.results}
+    if key in (CLEAN, RECHECK):
+        sample.records.append(RunRecord.capture(summary.id, summary.results))
     if key == CLEAN:
         sample.clean_errors = failures(summary.results)
         sample.clean = sample.runs[key]
@@ -281,6 +285,34 @@ async def evaluate(
     references = [analyze(s, by_task[s.task.id]) for s in work if s.repeat < 0]
     if references:
         write_lines(out / "reference.jsonl", references)
+    failed = reference_failures(samples, baselines, bugs)
+    write_lines(out / "executions.jsonl", (r.model_dump() for s in work for r in s.records))
+    manifest = {
+        "id": run_id,
+        "model": model,
+        "repeat": repeat,
+        "git_sha": revision.stdout.strip(),
+        "catalog": catalog_hash(),
+        "tasks": {t.id: task_hash(t) for t in tasks},
+        "bugs": bugs,
+        "unavailable": unavailable,
+        "reference_failures": failed if model == "reference" else [],
+        "duration_seconds": perf_counter() - started,
+        "usage": {
+            key: sum(s["usage"].get(key, 0) for s in samples)
+            for key in ("requests", "input_tokens", "output_tokens")
+        },
+        "matrix": matrix(bugs, samples, baselines, model, references),
+        "notes": {bug: catalog[bug].note for bug in bugs if catalog[bug].note},
+    }
+    write_lines(out / "samples.jsonl", samples)
+    write_lines(out / "baseline.jsonl", baselines)
+    write_json(out / "manifest.json", manifest)
+    render_report(out)
+    return int(model == "reference" and bool(failed or unavailable))
+
+
+def reference_failures(samples, baselines, bugs):
     failed = []
     for row in samples:
         if (
@@ -300,25 +332,4 @@ async def evaluate(
             failed.append(base["task"] + "/seed")
         if base["unrepeatable"]:
             failed.append(base["task"] + "/seed-unrepeatable")
-    manifest = {
-        "id": run_id,
-        "model": model,
-        "repeat": repeat,
-        "git_sha": revision.stdout.strip(),
-        "tasks": {t.id: task_hash(t) for t in tasks},
-        "bugs": bugs,
-        "unavailable": unavailable,
-        "reference_failures": failed if model == "reference" else [],
-        "duration_seconds": perf_counter() - started,
-        "usage": {
-            key: sum(s["usage"].get(key, 0) for s in samples)
-            for key in ("requests", "input_tokens", "output_tokens")
-        },
-        "matrix": matrix(bugs, samples, baselines, model, references),
-        "notes": {bug: catalog[bug].note for bug in bugs if catalog[bug].note},
-    }
-    write_lines(out / "samples.jsonl", samples)
-    write_lines(out / "baseline.jsonl", baselines)
-    write_json(out / "manifest.json", manifest)
-    render_report(out)
-    return int(model == "reference" and bool(failed or unavailable))
+    return failed

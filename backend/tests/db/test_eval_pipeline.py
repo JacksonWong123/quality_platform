@@ -153,3 +153,29 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
         assert (row["added"], row["indirect"]) == (True, 0)
         assert set(sample["run_ids"]) == {"clean", "reject_99", "recheck"}
         assert sample["tools"] == ["list_cases", "get_endpoint_spec(POST /orders)"]
+
+    assert (out / "executions.jsonl").exists()
+    assert len(manifest["catalog"]) == 64
+    from qp.eval.rescore import rescore
+
+    task.points[0].request.body["quantity"] = 98
+    for use_db in (False, True):
+        new = tmp_path / str(use_db)
+        if use_db:
+            (out / "executions.jsonl").unlink()
+        await rescore(out, new, [task], session_factory if use_db else None)
+        updated, rows, bases = read_run(new)
+        assert bases == baseline
+        assert updated["rescored"]["from"] == str(out)
+        assert updated["matrix"] == manifest["matrix"]
+        assert updated["tasks"] != manifest["tasks"]
+        assert rows[0]["hits"] == []
+        assert rows[0]["detections"] == sample["detections"]
+        if use_db:
+            assert rows == read_run(tmp_path / "False")[1]
+            assert (new / "executions.jsonl").read_bytes() == (
+                tmp_path / "False/executions.jsonl"
+            ).read_bytes()
+    (out / "manifest.json").write_text(json.dumps({**manifest, "catalog": "changed"}))
+    with pytest.raises(ValueError, match="catalog"):
+        await rescore(out, tmp_path / "bad", [task])
