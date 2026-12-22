@@ -148,13 +148,23 @@ docker compose exec -T mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"' < doc
 
 ### 重评分和人工复核
 
-在 `backend/` 中执行以下命令，输入目录须为完整的一轮结果，输出目录须为空。新版结果包含 `executions.jsonl`，存放无缺陷首轮和复跑记录。旧版 v1 首次重评分会按运行 ID 从 `qp_eval` 读取记录，请在此之前保留原库。重评分使用当前任务和匹配器，复用原检出矩阵，不调用模型或执行用例。`bugs.yaml` 哈希发生变化时会拒绝重评分。
+在 `backend/` 中执行以下命令，输入目录须为完整的一轮结果，输出目录须为空。新版结果包含 `executions.jsonl`，存放无缺陷首轮和复跑记录。重评分使用当前任务和匹配器，复用原检出矩阵，不调用模型或执行用例。`bugs.yaml` 哈希发生变化时会拒绝重评分。
+
+v1 已用旧开关完成重评分并[归档](../evals/baselines/deepseek-flash-v1/report.md)。v2 起，`status_unvalidated` 对所有整数按 ENUM 序号处理，`order-status/status-2` 同步接受任意整数。当前版本重评 v1 会返回退出码 2。跨版本对比可直接用归档的 v1 报告目录。
 
 ```sh
-src=../evals/results/deepseek-flash-v1
+src=../evals/results/deepseek-flash-v2
 dest=${src}-rescored
 uv run qp eval rescore "$src" --out "$dest"
+```
+
+直接复核原始运行时使用下面的 `dest`。复核重评分结果时沿用上一步的 `dest`。重评分保留运行 ID，两份报告共享同一组人工标注。
+
+```sh
+dest=../evals/results/deepseek-flash-v2
 uv run qp eval labels export "$dest" --out "$dest/review.yaml"
+# 已有建议时可原地刷新证据，保留类别、理由、来源和确认状态
+uv run qp eval labels export "$dest" --out "$dest/review.yaml" --merge "$dest/review.yaml"
 # 逐条复核后再导入，并独立抽查匹配器
 uv run qp eval labels import "$dest" "$dest/review.yaml"
 uv run qp eval audit "$dest" --n 20 --seed 123
