@@ -64,7 +64,19 @@ def verdict(point, draft, fact=None):
     if statuses != {point.expect.status}:
         return "wrong_expectation"
     for path, value in point.expect.json_paths.items():
-        if isinstance(value, dict) and "$after_body" in value:
+        if isinstance(value, dict) and "$owned_total" in value:
+            if fact is None or fact.owned_total is None:
+                return "unknown"
+            value = fact.owned_total
+        elif isinstance(value, dict) and ("$request_body" in value or "$created_body" in value):
+            if fact is None:
+                return "unknown"
+            op, key = next(iter(value.items()))
+            body = fact.body if op == "$request_body" else fact.created_body
+            if not isinstance(body, dict) or key not in body:
+                return "unknown"
+            value = body[key]
+        elif isinstance(value, dict) and "$after_body" in value:
             if fact is None or point.request.after is None:
                 return "unknown"
             previous = next(

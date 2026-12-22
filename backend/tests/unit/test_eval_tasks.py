@@ -43,3 +43,20 @@ def test_covered_status_range():
 
     with pytest.raises(ValueError, match="status"):
         Covered(id="x", request={"method": "GET", "path": "/orders"}, status=600)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"$request_body": ""},
+        {"$created_body": 3},
+        {"$owned_total": 1},
+        {"$typo": True},
+        {"$owned_total": True, "x": 1},
+    ],
+)
+def test_bad_expectation(spec):
+    from qp.eval.tasks import Expect
+
+    with pytest.raises(ValueError, match="data.n"):
+        Expect(status=200, json={"data.n": spec})

@@ -124,6 +124,28 @@ class Expect(Model):
     status: int = Field(ge=100, le=599)
     json_paths: dict[str, JsonValue] = Field(default_factory=dict, alias="json")
 
+    @field_validator("json_paths")
+    @classmethod
+    def validate_expectations(cls, paths):
+        for path, spec in paths.items():
+            if not isinstance(spec, dict):
+                continue
+            if len(spec) == 1:
+                op, arg = next(iter(spec.items()))
+                if (
+                    op in {"$request_body", "$created_body", "$after_body"}
+                    and isinstance(arg, str)
+                    and arg.strip()
+                ):
+                    continue
+                if op == "$owned_total" and arg is True:
+                    continue
+            try:
+                validate_pattern(spec)
+            except ValueError as exc:
+                raise ValueError(f"{path}: {exc}") from exc
+        return paths
+
 
 class Point(Scenario):
     kind: Kind

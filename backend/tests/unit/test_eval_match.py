@@ -112,3 +112,40 @@ def test_duplicate_requires_same_write_history():
     assert result() == "extra"
     old.prior = (*fact.prior, Fact("POST", "/accounts", {}, {}))
     assert result() == "duplicate"
+
+
+@pytest.mark.parametrize(
+    "op,arg", [("$request_body", "quantity"), ("$created_body", "quantity"), ("$owned_total", True)]
+)
+def test_dynamic_expected_value(op, arg):
+    from qp.eval.facts import Fact
+
+    request = {"method": "GET", "path": "/orders"}
+    point = Point(
+        id="p",
+        request=request,
+        kind="documented",
+        basis="b",
+        expect={"status": 200, "json": {"data.n": {op: arg}}},
+    )
+    draft = CaseDraft(
+        key="k",
+        action="create",
+        basis="b",
+        coverage="c",
+        case={
+            "title": "t",
+            **request,
+            "assertions": [
+                {"type": "status_eq", "expected": 200},
+                {"type": "json_eq", "path": "data.n", "expected": 2},
+            ],
+        },
+    )
+    fact = Fact("GET", "/orders", None, {})
+    assert verdict(point, draft, fact) == "unknown"
+    fact.body = fact.created_body = {"quantity": 2}
+    fact.owned_total = 2
+    assert verdict(point, draft, fact) == "hit"
+    draft.case.assertions[1].expected = 1
+    assert verdict(point, draft, fact) == "weak"
