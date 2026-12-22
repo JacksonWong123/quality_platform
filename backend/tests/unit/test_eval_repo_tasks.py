@@ -8,3 +8,22 @@ def test_all_reference_tasks():
     catalog = load_catalog()
     assert len(catalog) == 30
     check_tasks(tasks, catalog)
+
+
+def test_equivalent_and_non_triggering_inputs():
+    from qp.eval.tasks import matches_value
+
+    tasks = {t.id: {p.id: p.request.body for p in t.points} for t in load_tasks(TASKS)}
+    qty = tasks["order-qty-invalid"]
+    assert matches_value(qty["negative"], {"quantity": -1})
+    for value in ("1", "99", "005"):
+        assert matches_value(qty["string"], {"quantity": value})
+    for value in ("0", "100", "abc"):
+        assert not matches_value(qty["string"], {"quantity": value})
+    status = tasks["order-status"]
+    assert matches_value(status["status-deleted"], {"status": "shipped"})
+    for value in ("created", "CANCELLED", " "):
+        assert not matches_value(status["status-deleted"], {"status": value})
+    for value in (1, 3):
+        assert not matches_value(status["status-2"], {"status": value})
+    assert not matches_value(tasks["account-email"]["no-at"], {"email": " "})
