@@ -59,7 +59,7 @@ class History:
         )
         body = request.get("body")
         email = body.get("email") if isinstance(body, dict) else None
-        state = None
+        state = "absent" if isinstance(body, dict) else None
         if isinstance(email, str):
             existing = self.emails.get(email.lower())
             state = "new"
