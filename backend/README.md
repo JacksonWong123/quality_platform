@@ -150,7 +150,11 @@ docker compose exec -T mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"' < doc
 
 在 `backend/` 中执行以下命令，输入目录须为完整的一轮结果，输出目录须为空。新版结果包含 `executions.jsonl`，存放无缺陷首轮和复跑记录。重评分使用当前任务和匹配器，复用原检出矩阵，不调用模型或执行用例。`bugs.yaml` 哈希发生变化时会拒绝重评分。
 
-v1 已用旧开关完成重评分并[归档](../evals/baselines/deepseek-flash-v1/report.md)。v2 起，`status_unvalidated` 对所有整数按 ENUM 序号处理，`order-status/status-2` 同步接受任意整数。当前版本重评 v1 会返回退出码 2。跨版本对比可直接用归档的 v1 报告目录。
+v1 已用旧开关完成重评分并[归档](../evals/baselines/deepseek-flash-v1/report.md)。v2 起，`status_unvalidated` 对所有整数按 ENUM 序号处理，`order-status/status-2` 同步接受任意整数。当前版本重评 v1 会返回退出码 2。跨版本对比使用归档的 v1 和重评分后的 v2。
+
+**v1 → v2（每任务三次）。** 两版各有一条草稿用整数 1 测 status，评分定义放宽后命中从 0/3 变为 1/3。v2 运行后，三个跨账号订单待确认点的 `allow` 又放宽为允许检查 `error` 及其子路径存在。同一批 v2 草稿重评后，待确认准确率从 8/15 升至 11/15（v1 为 9/15），稳定命中从 38/76 升至 41/76（v1 为 46/76）。检出矩阵在这次重评前后相同。
+
+v1 因订单备注长度写错产生 6 条误报、9 条跳过，v2 两项均为 0。v2 仍有 3 条误报和 1 条跳过来自长度正确但格式无效的邮箱，另有 3 个样本因说明文字触发长字符串校验而生成失败。总误报从 11 降到 4，文档覆盖从 156/180 降到 144/180，模型请求从 242 增至 341，token 从 217 万增至 425 万。
 
 ```sh
 src=../evals/results/deepseek-flash-v2
