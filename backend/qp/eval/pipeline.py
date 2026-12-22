@@ -11,7 +11,13 @@ from pydantic_ai.usage import RunUsage
 
 from qp.agent.drafts import apply_drafts
 from qp.engine.runner import run
-from qp.eval.attribution import issues_for, tool_sequence
+from qp.eval.attribution import (
+    failure_owner,
+    issues_for,
+    point_outcomes,
+    skip_roots,
+    tool_sequence,
+)
 from qp.eval.catalog import scope, verify_catalog
 from qp.eval.executions import RunRecord, catalog_hash
 from qp.eval.facts import execution_facts
@@ -32,6 +38,8 @@ USAGE = TypeAdapter(RunUsage)
 CLEAN = "clean"
 # A second clean run after every fault: a case failing here broke itself, not via a fault.
 RECHECK = "recheck"
+# Sample rows carry point outcomes, sample state and skip roots from version 2 on.
+SCHEMA_VERSION = 2
 
 
 @dataclass
@@ -164,7 +172,10 @@ def analyze(sample, baseline):
     ]
     ordinary = {d.key for d in sample.drafts if not d.is_prerequisite}
     ids = {d.key: sample.ids.get(d.key) for d in sample.drafts}
+    draft_status = {k: sample.clean.get(i, "error") for k, i in ids.items()}
+    owner = failure_owner(sample.error, sample.error_stage)
     row = {
+        "schema_version": SCHEMA_VERSION,
         "id": sample.id,
         "task": sample.task.id,
         "repeat": sample.repeat,
@@ -178,11 +189,25 @@ def analyze(sample, baseline):
         "execution_seconds": sample.execution_seconds,
         "run_ids": sample.run_ids,
         "clean_errors": sample.clean_errors,
+        "sample_state": f"{owner}_failure" if owner else "valid",
         "points": {p.id: p.kind for p in sample.task.points},
         "hits": sorted(hits),
+        "outcomes": point_outcomes(
+            sample.task,
+            matches,
+            hits,
+            {d.key for d in drafts if d.needs_confirmation},
+            {k for k, status in draft_status.items() if status in ("pass", "fail")},
+        ),
         "matches": matches,
         "case_ids": sample.ids,
-        "draft_status": {k: sample.clean.get(i, "error") for k, i in ids.items()},
+        "draft_status": draft_status,
+        "skip_roots": skip_roots(
+            {d.key: [r.var for r in d.case.extract] for d in drafts},
+            draft_status,
+            sample.clean_errors,
+            sample.ids,
+        ),
         "detections": sample.detections,
         "indirect": sample.indirect,
         "unrepeatable": sample.unstable,

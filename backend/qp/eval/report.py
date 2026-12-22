@@ -2,7 +2,7 @@ import json
 import random
 from collections import Counter
 
-from qp.eval.attribution import CATEGORIES
+from qp.eval.attribution import CATEGORIES, category_name
 from qp.eval.metrics import aggregate
 from qp.eval.results import read_labels, read_run, save_label
 from qp.eval.tasks import ROOT
@@ -102,11 +102,11 @@ def render_report(directory, labels_path=LABELS):
         for i in s["issues"]:
             label = labels.get("review", {}).get(i["id"])
             if label and label.get("confirmed") is True:
-                confirmed[label["category"]] += 1
+                category = category_name(label["category"])
+                confirmed[category] += 1
             else:
-                label = None
-                unconfirmed[i["category"]] += 1
-            category = label["category"] if label else i["category"]
+                category = category_name(i["category"])
+                unconfirmed[category] += 1
             details.append(
                 f"- [{i['id']}]({s['trace']}) · {category} · {i['basis']} · "
                 f"{' → '.join(s['tools'] + ['输出'])}"
@@ -145,8 +145,9 @@ def review(directory, labels_path=LABELS, ask=input, show=print):
             tools = " → ".join(s["tools"] + ["输出"])
             show(f"{issue['id']}  {issue['basis']}\n{s['trace']}  {tools}")
             show("  ".join(f"{n}. {c}" for n, c in enumerate(CATEGORIES, 1)))
-            answer = ask(f"类别 [默认 {issue['category']}] ").strip()
-            category = issue["category"] if not answer else answer
+            default = category_name(issue["category"])
+            answer = ask(f"类别 [默认 {default}] ").strip()
+            category = default if not answer else answer
             if answer.isdigit() and 1 <= int(answer) <= len(CATEGORIES):
                 category = CATEGORIES[int(answer) - 1]
             if category not in CATEGORIES:

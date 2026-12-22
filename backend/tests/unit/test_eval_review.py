@@ -22,7 +22,7 @@ def result_dir(path, hit):
             "reference_failures": [],
         },
     )
-    issue = {"event": "miss", "id": "t-r1/miss/p", "basis": "minimum=1", "category": "未遵循上下文"}
+    issue = {"event": "miss", "id": "t-r1/miss/p", "basis": "minimum=1", "category": "没用好上下文"}
     write_lines(
         path / "samples.jsonl",
         [
@@ -67,7 +67,7 @@ def test_review_audit_compare(tmp_path):
     review(a, labels, ask)
     audit(a, 20, 7, labels, ask)
     stored = read_labels(labels, "a")
-    assert stored["review"]["t-r1/miss/p"]["category"] == "未遵循上下文"
+    assert stored["review"]["t-r1/miss/p"]["category"] == "没用好上下文"
     assert next(iter(stored["audit"].values()))["category"] == "评测规则误判"
     report = (a / "report.md").read_text()
     assert "一致率 0/1" in report

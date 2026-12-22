@@ -162,3 +162,35 @@ def test_grouped_keeps_related_issues_adjacent():
         "t-r1/fail/again",
         "t-r1/duplicate/dup/exact-duplicate",
     ]
+
+
+def test_point_outcome_affected_drafts_and_owner():
+    from types import SimpleNamespace
+
+    from qp.eval.evidence import evidence_for
+
+    task = SimpleNamespace(points=[], covered=[])
+    sample = {
+        "id": "t-r1",
+        "issues": [],
+        "matches": [
+            {"draft": "x", "point": "p", "result": "hedged"},
+            {"draft": "y", "point": "q", "result": "hit"},
+        ],
+    }
+    miss = {"id": "t-r1/miss/p", "event": "miss", "outcome": "insufficient", "detail": "hedged"}
+    found = evidence_for(sample, miss, task, [], [])
+    assert found == {"outcome": "断言不足（只标了待确认）", "results": ["x: hedged"]}
+    skip = {"id": "t-r1/skip/d", "event": "skip", "affected": ["e", "f"]}
+    assert evidence_for(sample, skip, task, [], [])["affected"] == ["e", "f"]
+    failure = {
+        "id": "t-r1/generation_error/generation",
+        "event": "generation_error",
+        "owner": "framework",
+    }
+    assert (
+        evidence_for(
+            sample | {"error": "x", "error_stage": "generation_error"}, failure, task, [], []
+        )["owner"]
+        == "框架"
+    )
