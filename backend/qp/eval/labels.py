@@ -134,7 +134,7 @@ def migrate_labels(directory, out, source=None, labels_path=LABELS, tasks=TASKS)
         # A point issue keeps the category its own miss label had, if there was one.
         if category and (item["category"] is None or key == target):
             item["category"] = category
-        if label.get("note"):
+        if label.get("note") and label["note"] not in item["notes"]:
             item["notes"].append(label["note"])
         item["from"].append(key)
     values = {

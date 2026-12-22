@@ -123,6 +123,7 @@ def test_migrate_carries_old_labels_unconfirmed(tmp_path):
     old = {
         "t-r1/weak/d/p": {"confirmed": True, "category": "未遵循上下文", "note": "缺断言"},
         "t-r1/miss/p": {"confirmed": True, "category": "文档未说明", "note": "没想到"},
+        "t-r1/hedged/d/p": {"confirmed": True, "category": "未遵循上下文", "note": "没想到"},
         "t-r1/fail/gone": {"confirmed": True, "category": "模型编造预期"},
         "other-r1/miss/p": {"confirmed": True, "category": "评测规则误判"},
     }
@@ -136,7 +137,8 @@ def test_migrate_carries_old_labels_unconfirmed(tmp_path):
     # The point's own miss label wins over the merged draft-level one.
     assert item["category"] == "未想到隐含场景"
     assert item["note"] == "缺断言 / 没想到"
-    assert item["suggested_by"] == "migrate: t-r1/weak/d/p, t-r1/miss/p"
+    # The same note under two merged labels appears once.
+    assert item["suggested_by"] == "migrate: t-r1/weak/d/p, t-r1/miss/p, t-r1/hedged/d/p"
     with pytest.raises(ValueError, match="--from"):
         plain = result_dir(tmp_path / "plain", False)
         migrate_labels(plain, tmp_path / "x.yaml", labels_path=labels, tasks=tasks)
