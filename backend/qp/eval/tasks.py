@@ -111,9 +111,13 @@ class RequestPattern(Model):
         return value
 
 
-class Covered(Model):
+class Scenario(Model):
     id: str = Field(pattern=r"^[a-z0-9-]+$")
     request: RequestPattern
+
+
+class Covered(Scenario):
+    status: int | None = Field(default=None, ge=100, le=599)
 
 
 class Expect(Model):
@@ -121,7 +125,7 @@ class Expect(Model):
     json_paths: dict[str, JsonValue] = Field(default_factory=dict, alias="json")
 
 
-class Point(Covered):
+class Point(Scenario):
     kind: Kind
     basis: str = Field(min_length=1)
     expect: Expect | None = None

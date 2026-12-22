@@ -36,3 +36,10 @@ def test_ambiguous_and_missing_titles():
     for cases in ([*seed, anchor], [c for c in seed if c != anchor]):
         with pytest.raises(ValueError, match="anchor"):
             task.reference_set(cases)
+
+
+def test_covered_status_range():
+    from qp.eval.tasks import Covered
+
+    with pytest.raises(ValueError, match="status"):
+        Covered(id="x", request={"method": "GET", "path": "/orders"}, status=600)

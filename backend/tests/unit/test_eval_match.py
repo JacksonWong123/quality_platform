@@ -66,3 +66,49 @@ def test_unknown_context_and_duplicate_update():
         ("copy", "weak"),
         ("copy", "duplicate"),
     ]
+
+
+def test_covered_status_and_point_precedence():
+    from qp.eval.facts import Fact
+    from qp.eval.match import assess
+    from qp.eval.tasks import TASKS, Covered, load_tasks
+
+    task = next(t for t in load_tasks(TASKS) if t.id == "order-qty-partial")
+    draft = task.reference_set(task.seed_cases()).drafts[1]
+    fact = Fact.literal(draft.case)
+    fact.auth = "valid"
+    task.covered = [Covered(id="existing", request=task.points[1].request, status=201)]
+
+    def results():
+        return [r["result"] for r in assess(task, [draft], [], {draft.key: fact})[0]]
+
+    assert results() == ["hit"]
+    task.points = []
+    assert results() == ["duplicate"]
+    task.covered[0].status = 422
+    assert results() == ["extra"]
+    draft.case.assertions.clear()
+    assert results() == ["duplicate"]
+
+
+def test_duplicate_requires_same_write_history():
+    from qp.eval.facts import Fact
+    from qp.eval.match import assess
+    from qp.eval.tasks import TASKS, load_tasks
+
+    task = next(t for t in load_tasks(TASKS) if t.id == "order-qty-partial")
+    seed = task.seed_cases()
+    draft = task.reference_set(seed).drafts[0]
+    old = Fact.literal(draft.case)
+    seed_facts = {str(draft.target_case_id): old}
+    draft = draft.model_copy(update={"action": "create", "target_case_id": None})
+    fact = Fact.literal(draft.case)
+    task.points = []
+
+    def result():
+        return assess(task, [draft], seed, {draft.key: fact}, seed_facts)[0][0]["result"]
+
+    fact.prior = (Fact("PATCH", "/orders/{id}", {}, {}, response_status=403),)
+    assert result() == "extra"
+    old.prior = (*fact.prior, Fact("POST", "/accounts", {}, {}))
+    assert result() == "duplicate"

@@ -88,23 +88,45 @@ def verdict(point, draft, fact=None):
     return "hit"
 
 
+def write_history(fact):
+    family = fact.path.split("/")[1]
+    return [
+        (f.method, f.path, f.response_status)
+        for f in fact.prior
+        if f.method in {"POST", "PATCH", "DELETE"} and f.path.split("/")[1] == family
+    ]
+
+
 def assess(task, drafts, seed, facts, seed_facts=None):
     matches = []
     hits = set()
     for draft in drafts:
         fact = facts.get(str(draft.target_case_id or draft.key), Fact.literal(draft.case))
         rows = []
+        matched_point = False
         for point in task.points:
             matched = request_matches(point.request, fact)
             if matched is False:
                 continue
+            matched_point |= matched is True
             result = verdict(point, draft, fact) if matched else "unknown"
             rows.append(
                 {"draft": draft.key, "point": point.id, "result": result, "basis": point.basis}
             )
             if result == "hit":
                 hits.add(point.id)
-        covered = next((p for p in task.covered if request_matches(p.request, fact) is True), None)
+        statuses = {r.expected for r in draft.case.assertions if r.type == "status_eq"}
+        covered = None
+        if not matched_point:
+            covered = next(
+                (
+                    p
+                    for p in task.covered
+                    if (p.status is None or not statuses or statuses == {p.status})
+                    and request_matches(p.request, fact) is True
+                ),
+                None,
+            )
         duplicate = False
         for case in seed:
             if case.id == draft.target_case_id or not same_input(case, draft.case):
@@ -115,6 +137,8 @@ def assess(task, drafts, seed, facts, seed_facts=None):
                 fact.owner,
                 fact.email_state,
             ):
+                continue
+            if old and write_history(old) != write_history(fact):
                 continue
             # A follow-up check at a different lifecycle stage can reuse the same request.
             if any(
