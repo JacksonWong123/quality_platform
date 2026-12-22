@@ -1,0 +1,2631 @@
+{
+  "drafts": {
+    "summary": "补测订单 status 取值：为 OrderStatus enum [\"created\",\"cancelled\"] 补充合法值 created 的 PATCH 写入路径、详情与列表响应中的 status 字段校验，并逐项覆盖 OrderPatch.status 的越界取值（enum 外值 shipped、大写 CREATED、空字符串、null 非 nullable，与 remark 的 anyOf string/null 形成对照），同时校验 422 后资源未被修改。第二个订单（新变量 order2_id，不覆盖已有 order_id）在 GET /orders 的 total==1 断言之后创建，并在「删除订单」之后、「删除账号」之前补齐 DELETE 清理用例，保证列表数量断言与账号清理推演不受影响。cancelled→created 的状态回退规则、新建订单默认 status 取值属 OpenAPI 未声明行为，仅记录 confirmation，不做断言。",
+    "covered": [
+      {
+        "point": "PATCH /orders/{id} 写入 OrderStatus 合法值 cancelled，200 响应 data.status 回显 cancelled",
+        "case_id": "45e532b4-f566-416e-a61b-971acea97b92"
+      },
+      {
+        "point": "GET /orders/{id} 回读 data.status == cancelled，验证 status 字段在详情响应中存在且持久化",
+        "case_id": "a4afcf13-5481-4a7e-a7e8-14054787f5b9"
+      }
+    ],
+    "drafts": [
+      {
+        "key": "order2_create_for_status",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "a4afcf13-5481-4a7e-a7e8-14054787f5b9",
+        "case": {
+          "id": null,
+          "title": "为 status 补测创建第二个订单",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "pen",
+            "quantity": 2,
+            "remark": "status 补测"
+          },
+          "extract": [
+            {
+              "var": "order2_id",
+              "path": "data.id",
+              "required": true
+            }
+          ],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 201
+            },
+            {
+              "type": "json_exists",
+              "path": "data.id"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.account_id",
+              "expected": "{{account_id}}"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.product",
+              "expected": "pen"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.quantity",
+              "expected": 2
+            },
+            {
+              "type": "json_eq",
+              "path": "data.remark",
+              "expected": "status 补测"
+            },
+            {
+              "type": "json_exists",
+              "path": "data.status"
+            }
+          ],
+          "notes": "在 total==1 断言之后创建，不污染列表数量；抽取新变量 order2_id。status 文档未声明默认值，仅断言存在。"
+        },
+        "coverage": "POST /orders 201 的 OrderView.status 字段存在性，并为 status 枚举补测准备独立资源",
+        "basis": "POST /orders 201 响应 OrderView required 含 status，status enum [created,cancelled]。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "order2_patch_status_created",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "order2_create_for_status",
+        "case": {
+          "id": null,
+          "title": "PATCH 写入 OrderStatus 合法值 created",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order2_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "status": "created"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 200
+            },
+            {
+              "type": "json_eq",
+              "path": "data.status",
+              "expected": "created"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.quantity",
+              "expected": 2
+            },
+            {
+              "type": "json_eq",
+              "path": "data.remark",
+              "expected": "status 补测"
+            }
+          ],
+          "notes": "覆盖 enum 合法值 created 的写入路径（已有用例只覆盖 cancelled）；body 仅含 status 满足 minProperties=1。"
+        },
+        "coverage": "OrderPatch.status enum 合法值 created：200 且 data.status==created，quantity/remark 不被破坏",
+        "basis": "PATCH OrderPatch.status enum [created,cancelled]，minProperties=1；200 响应 OrderView.status required。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "order2_patch_status_unknown_value",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "order2_patch_status_created",
+        "case": {
+          "id": null,
+          "title": "PATCH status 传入 enum 外取值",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order2_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "status": "shipped"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_exists",
+              "path": "detail"
+            },
+            {
+              "type": "json_exists",
+              "path": "detail[0].loc"
+            }
+          ],
+          "notes": "enum 越界：shipped 不在 [created, cancelled] 内，属请求体校验失败，应返回 422。"
+        },
+        "coverage": "OrderPatch.status 枚举外合法字符串取值触发 422 校验错误",
+        "basis": "OrderPatch.status enum [created,cancelled]；422 响应 detail 为 ValidationError 数组，元素 required loc。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "order2_patch_status_wrong_case",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "order2_patch_status_unknown_value",
+        "case": {
+          "id": null,
+          "title": "PATCH status 传入大写 CREATED",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order2_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "status": "CREATED"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_exists",
+              "path": "detail"
+            }
+          ],
+          "notes": "枚举为精确字符串匹配，大写写法与枚举字面量不等，应 422。"
+        },
+        "coverage": "OrderPatch.status 大小写相邻取值 CREATED 被枚举约束拒绍（422）",
+        "basis": "OrderPatch.status enum 为精确字面量匹配，CREATED != created，属相邻越界写法，应 422。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "order2_patch_status_empty_string",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "order2_patch_status_wrong_case",
+        "case": {
+          "id": null,
+          "title": "PATCH status 传入空字符串",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order2_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "status": ""
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_exists",
+              "path": "detail"
+            }
+          ],
+          "notes": "空字符串不在 enum 内，且 schema 未给 minLength 兼底，靠 enum 约束拒绍。"
+        },
+        "coverage": "OrderPatch.status 空字符串取值被 enum 约束拒绍（422）",
+        "basis": "OrderPatch.status 为 string enum [created,cancelled]，无 minLength；空串由 enum 约束拒绍，422。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "order2_status_null_patch",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "order2_patch_status_empty_string",
+        "case": {
+          "id": null,
+          "title": "PATCH status 传入 null",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order2_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "status": null
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_exists",
+              "path": "detail"
+            }
+          ],
+          "notes": "对照：remark 为 anyOf[string(200),null] 可空；status 仅 type string enum 非 nullable，null 应 422。"
+        },
+        "coverage": "OrderPatch.status 非可空（null 越界）被拒 422，与 remark 的 nullable 对照",
+        "basis": "OrderPatch.status 为 type string enum 无 anyOf null；remark 为 anyOf string/null，可空性相反，null 应 422。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "order2_get_after_invalid_status",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "order2_status_null_patch",
+        "case": {
+          "id": null,
+          "title": "非法 status 请求 422 后回读订单",
+          "method": "GET",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order2_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 200
+            },
+            {
+              "type": "json_eq",
+              "path": "data.id",
+              "expected": "{{order2_id}}"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.status",
+              "expected": "created"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.quantity",
+              "expected": 2
+            },
+            {
+              "type": "json_eq",
+              "path": "data.remark",
+              "expected": "status 补测"
+            },
+            {
+              "type": "json_exists",
+              "path": "data.created_at"
+            },
+            {
+              "type": "json_exists",
+              "path": "data.updated_at"
+            }
+          ],
+          "notes": "确认前面 4 条 422 用例未产生副作用：status 仍为合法 created，quantity/remark 未被部分写入。"
+        },
+        "coverage": "422 校验失败后资源未被修改：详情 data.status 仍为 created，OrderView required 字段齐全",
+        "basis": "GET /orders/{id} 200 返回 OrderView required 含 status、quantity、remark；PATCH 422 校验失败不产生副作用。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "order2_list_status_field",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "order2_get_after_invalid_status",
+        "case": {
+          "id": null,
+          "title": "订单列表校验 status 取值与排序",
+          "method": "GET",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 200
+            },
+            {
+              "type": "json_eq",
+              "path": "data.total",
+              "expected": 2
+            },
+            {
+              "type": "json_eq",
+              "path": "data.items[0].id",
+              "expected": "{{order_id}}"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.items[0].status",
+              "expected": "cancelled"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.items[1].id",
+              "expected": "{{order2_id}}"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.items[1].status",
+              "expected": "created"
+            },
+            {
+              "type": "json_exists",
+              "path": "data.items[1].remark"
+            }
+          ],
+          "notes": "列表项复用 OrderView，必须带 status；ascending ID 顺序下先 cancelled 后 created，两个枚举值同时出现。"
+        },
+        "coverage": "GET /orders 列表项 status 取值：items[0]=cancelled、items[1]=created，并校验 total==2 与 ID 升序",
+        "basis": "GET /orders 描述 ascending ID order；OrderList.items 为 OrderView 且 required 含 status，故列表需回显两个枚举值。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "order2_patch_status_cancelled",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "order2_list_status_field",
+        "case": {
+          "id": null,
+          "title": "将第二个订单置为 cancelled 作为转换前置",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order2_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "status": "cancelled"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 200
+            },
+            {
+              "type": "json_eq",
+              "path": "data.status",
+              "expected": "cancelled"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.quantity",
+              "expected": 2
+            }
+          ],
+          "notes": "为下一条状态回退确认用例准备 cancelled 状态；本用例只用确定合法的枚举值 cancelled。"
+        },
+        "coverage": "OrderPatch.status 合法值 cancelled 在第二个订单上的写入与回显（转换用例前置数据）",
+        "basis": "OrderPatch.status enum 含 cancelled；200 响应 OrderView.status required 且取值为 cancelled，用作后续转换前置。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": true
+      },
+      {
+        "key": "order2_patch_status_back_to_created",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "order2_patch_status_cancelled",
+        "case": {
+          "id": null,
+          "title": "cancelled 订单再次提交 status=created",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order2_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "status": "created"
+          },
+          "extract": [],
+          "assertions": [],
+          "notes": "探查项：文档只声明 enum 与 200/401/404/422，未说明状态机；故不写断言，待确认后补。"
+        },
+        "coverage": "cancelled→created 状态回退行为探查（文档未声明，不断言）",
+        "basis": "PATCH /orders/{id} 仅声明 OrderPatch.status enum 与 200/401/404/422 响应码，未描述状态转换约束。",
+        "needs_confirmation": true,
+        "confirmation_note": "文档未说明转换规则：cancelled 能否 PATCH 回 created？若不允许，预期状态码与 error.code 是什么（未声明 409）？",
+        "is_prerequisite": false
+      },
+      {
+        "key": "order2_delete_cleanup",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "6e6004eb-2f87-4b7e-a93a-755464ebe391",
+        "case": {
+          "id": null,
+          "title": "清理第二个订单",
+          "method": "DELETE",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order2_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 204
+            }
+          ],
+          "notes": "插在删除订单之后、删除账号之前，回收 order2_id，避免账号下残留订单影响清理推演。"
+        },
+        "coverage": "DELETE /orders/{id} 清理补测新建的第二个订单，保证删除账号前无残留资源",
+        "basis": "DELETE /orders/{id} 响应 204 无响应体；后续删除账号用例 f44cf0f2 需无残留资源。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      }
+    ]
+  },
+  "warnings": [
+    "order2_list_status_field: 输入与「获取订单列表」重复"
+  ],
+  "messages": [
+    {
+      "parts": [
+        {
+          "content": "补测订单 status 的取值",
+          "timestamp": "2026-12-22T09:47:53.919508Z",
+          "part_kind": "user-prompt"
+        }
+      ],
+      "timestamp": "2026-12-22T09:47:53.919739Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n长度达到 100 的字符串用 make_string 生成并原样复制。\n含 {{变量}} 的字符串渲染后长度会变，不要用来测长度边界。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-aa1c229c8250467a8e239b9c034bbd80，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "我会先阅读模块中的现有用例和接口。",
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "citations": null,
+          "part_kind": "text"
+        },
+        {
+          "tool_name": "list_cases",
+          "args": "{\"module\": \"order\"}",
+          "tool_call_id": "call_00_ET_a51Dmvmvd582lTpXwXi90396",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "list_endpoints",
+          "args": "{}",
+          "tool_call_id": "call_01_ET_Q1X0vyIPfznPolr4yBIi5559",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 2057,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 1792,
+        "output_tokens": 61,
+        "output_reasoning_tokens": 0,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 1792,
+          "prompt_cache_miss_tokens": 265,
+          "reasoning_tokens": 0
+        },
+        "cost": "0.000163452"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-22T09:47:54.307720Z",
+      "request_timestamp": "2026-12-22T09:47:53.922145Z",
+      "duration": "PT0.38615S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-22T09:47:53Z"
+      },
+      "provider_response_id": "c27ca649-83d5-4831-aa5a-a9d0b4a4c4ff",
+      "finish_reason": "tool_call",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "list_cases",
+          "content": [
+            {
+              "id": "3681d5ef-6d8b-4f31-98f6-0d0d63cf347f",
+              "title": "注册账号",
+              "method": "POST",
+              "path": "/accounts",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "order-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 201
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.email",
+                  "expected": "order-{{run_id}}@example.org"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.nickname",
+                  "expected": null
+                },
+                {
+                  "type": "json_not_exists",
+                  "path": "data.password"
+                }
+              ],
+              "position": 0,
+              "provides": [],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "c86f1c8f-e0cb-41ce-88cd-5041c76a16e1",
+              "title": "登录并提取 token 和账号 ID",
+              "method": "POST",
+              "path": "/auth/login",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "order-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [
+                {
+                  "var": "token",
+                  "path": "data.access_token",
+                  "required": true
+                },
+                {
+                  "var": "account_id",
+                  "path": "data.account_id",
+                  "required": true
+                }
+              ],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_exists",
+                  "path": "data.access_token"
+                },
+                {
+                  "type": "json_exists",
+                  "path": "data.account_id"
+                }
+              ],
+              "position": 1,
+              "provides": [
+                "token",
+                "account_id"
+              ],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "3c46da89-1040-4c4e-80d2-b031a0b0850f",
+              "title": "下单 quantity=1",
+              "method": "POST",
+              "path": "/orders",
+              "path_params": {},
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "json",
+              "body": {
+                "product": "book",
+                "quantity": 1
+              },
+              "extract": [
+                {
+                  "var": "order_id",
+                  "path": "data.id",
+                  "required": true
+                }
+              ],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 201
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                }
+              ],
+              "position": 2,
+              "provides": [
+                "order_id"
+              ],
+              "requires": [
+                "token"
+              ]
+            },
+            {
+              "id": "94396910-2fdd-4923-a0c0-59a1b1121461",
+              "title": "查询订单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.id",
+                  "expected": "{{order_id}}"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.product",
+                  "expected": "book"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.account_id",
+                  "expected": "{{account_id}}"
+                }
+              ],
+              "position": 3,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "563adbe9-f6a5-42d3-8248-67630aae3635",
+              "title": "获取订单列表",
+              "method": "GET",
+              "path": "/orders",
+              "path_params": {},
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.total",
+                  "expected": 1
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.items[0].id",
+                  "expected": "{{order_id}}"
+                }
+              ],
+              "position": 4,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "45e532b4-f566-416e-a61b-971acea97b92",
+              "title": "取消订单并修改备注",
+              "method": "PATCH",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "json",
+              "body": {
+                "remark": "已取消",
+                "status": "cancelled"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.remark",
+                  "expected": "已取消"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.status",
+                  "expected": "cancelled"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                }
+              ],
+              "position": 5,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "a4afcf13-5481-4a7e-a7e8-14054787f5b9",
+              "title": "查询修改后的订单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.id",
+                  "expected": "{{order_id}}"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.product",
+                  "expected": "book"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.account_id",
+                  "expected": "{{account_id}}"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.status",
+                  "expected": "cancelled"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.remark",
+                  "expected": "已取消"
+                }
+              ],
+              "position": 6,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "df47484e-8c6c-4680-9029-20dc9b8a699a",
+              "title": "无 token 下单",
+              "method": "POST",
+              "path": "/orders",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "product": "book",
+                "quantity": 1
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "missing_token"
+                }
+              ],
+              "position": 7,
+              "provides": [],
+              "requires": []
+            },
+            {
+              "id": "cfe124f9-e11f-47fc-835d-de7f6867ebb6",
+              "title": "无效 token 查单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer invalid"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "invalid_token"
+                }
+              ],
+              "position": 8,
+              "provides": [],
+              "requires": [
+                "order_id"
+              ]
+            },
+            {
+              "id": "6e6004eb-2f87-4b7e-a93a-755464ebe391",
+              "title": "删除订单",
+              "method": "DELETE",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 204
+                }
+              ],
+              "position": 9,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "20562051-5f35-444b-b918-f5129a2e6a24",
+              "title": "删除后查单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 404
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "order_not_found"
+                }
+              ],
+              "position": 10,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "f44cf0f2-9eba-42af-845a-16c5c584e998",
+              "title": "删除账号",
+              "method": "DELETE",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 204
+                }
+              ],
+              "position": 11,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "token"
+              ]
+            }
+          ],
+          "tool_call_id": "call_00_ET_a51Dmvmvd582lTpXwXi90396",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-22T09:47:54.320407Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "list_endpoints",
+          "content": [
+            {
+              "method": "POST",
+              "path": "/accounts",
+              "tag": "account",
+              "summary": "Register"
+            },
+            {
+              "method": "DELETE",
+              "path": "/accounts/{id}",
+              "tag": "account",
+              "summary": "Delete Account"
+            },
+            {
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "tag": "account",
+              "summary": "Update Account"
+            },
+            {
+              "method": "POST",
+              "path": "/auth/login",
+              "tag": "account",
+              "summary": "Login"
+            },
+            {
+              "method": "GET",
+              "path": "/orders",
+              "tag": "order",
+              "summary": "List Orders"
+            },
+            {
+              "method": "POST",
+              "path": "/orders",
+              "tag": "order",
+              "summary": "Create Order"
+            },
+            {
+              "method": "DELETE",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Delete Order"
+            },
+            {
+              "method": "GET",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Get Order"
+            },
+            {
+              "method": "PATCH",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Update Order"
+            }
+          ],
+          "tool_call_id": "call_01_ET_Q1X0vyIPfznPolr4yBIi5559",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-22T09:47:54.328490Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-22T09:47:54.329546Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n长度达到 100 的字符串用 make_string 生成并原样复制。\n含 {{变量}} 的字符串渲染后长度会变，不要用来测长度边界。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-aa1c229c8250467a8e239b9c034bbd80，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Let's read the specs for the order endpoints: POST /orders, GET /orders/{id}, PATCH /orders/{id}, GET /orders.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"PATCH\", \"path\": \"/orders/{id}\"}",
+          "tool_call_id": "call_00_6ij73CTwieNoZHmRhs5h0685",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"POST\", \"path\": \"/orders\"}",
+          "tool_call_id": "call_01_ggCMUunBAjmXDAom5msX2219",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 4139,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 2048,
+        "output_tokens": 140,
+        "output_reasoning_tokens": 31,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 2048,
+          "prompt_cache_miss_tokens": 2091,
+          "reasoning_tokens": 31
+        },
+        "cost": "0.000807588"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-22T09:47:54.979383Z",
+      "request_timestamp": "2026-12-22T09:47:54.334421Z",
+      "duration": "PT0.645563S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-22T09:47:54Z"
+      },
+      "provider_response_id": "ba9647f7-9e48-4ff4-8b26-ca486b53034d",
+      "finish_reason": "tool_call",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "Update Order",
+            "operationId": "update_order_orders__id__patch",
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ],
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "title": "Id"
+                }
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 99.0,
+                        "minimum": 1.0,
+                        "title": "Quantity"
+                      },
+                      "remark": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Remark"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "created",
+                          "cancelled"
+                        ],
+                        "title": "OrderStatus"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "minProperties": 1,
+                    "title": "OrderPatch"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            },
+                            "product": {
+                              "type": "string",
+                              "title": "Product"
+                            },
+                            "quantity": {
+                              "type": "integer",
+                              "title": "Quantity"
+                            },
+                            "remark": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Remark"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "created",
+                                "cancelled"
+                              ],
+                              "title": "OrderStatus"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "account_id",
+                            "product",
+                            "quantity",
+                            "remark",
+                            "status",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "OrderView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[OrderView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "order_not_found: Order does not exist.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_00_6ij73CTwieNoZHmRhs5h0685",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-22T09:47:54.988070Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "Create Order",
+            "operationId": "create_order_orders_post",
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "product": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "title": "Product"
+                      },
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 99.0,
+                        "minimum": 1.0,
+                        "title": "Quantity"
+                      },
+                      "remark": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Remark"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "product",
+                      "quantity"
+                    ],
+                    "title": "OrderCreate"
+                  }
+                }
+              },
+              "required": true
+            },
+            "responses": {
+              "201": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            },
+                            "product": {
+                              "type": "string",
+                              "title": "Product"
+                            },
+                            "quantity": {
+                              "type": "integer",
+                              "title": "Quantity"
+                            },
+                            "remark": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Remark"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "created",
+                                "cancelled"
+                              ],
+                              "title": "OrderStatus"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "account_id",
+                            "product",
+                            "quantity",
+                            "remark",
+                            "status",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "OrderView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[OrderView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            },
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ]
+          },
+          "tool_call_id": "call_01_ggCMUunBAjmXDAom5msX2219",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-22T09:47:54.991752Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-22T09:47:54.992686Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n长度达到 100 的字符串用 make_string 生成并原样复制。\n含 {{变量}} 的字符串渲染后长度会变，不要用来测长度边界。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-aa1c229c8250467a8e239b9c034bbd80，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Now, the task: \"补测订单 status 的取值\" — cover status enum values [\"created\", \"cancelled\"].\n\nExisting coverage: case 45e532b4 sets status=cancelled and asserts status cancelled (so \"cancelled\" is already covered). Also a4afcf13 asserts status cancelled on GET.\n\nExisting coverage gap:\n1. GET /orders/{id} — status 字段在 schema 中要求存在（OrderView required 含 status），初始状态下单后 status 应为 \"created\" — 但文档没说新建订单默认 status 是 created? OrderCreate 不含 status; OrderView 的 status enum 是 [\"created\",\"cancelled\"] 且 required。新建订单的 status 默认值未在文档中说明 → 这算是确认项吗？schema 只要求 status 是枚举之一。可以做断言：status ∈ enum，但断言工具只支持 json_eq/json_exists，无法做\"之一\"。可以对新建订单断言 status 存在（json_exists）以及... 嗯。\n\n可确定的：PATCH /orders/{id} 的 status 枚举约束：合法值 \"created\"、\"cancelled\" → 应成功 200（用新订单；现有订单已被 cancelled 且后续被删）。非法值（如 \"shipped\"、\"CREATED\"、空字符串）→ 422（enum 违反，Validation Error）。这些断言是明确的：schema enum 约束 + 422 响应。\n\n另外 status 是 enum 且 OrderView required status → 每个响应都应包含 status 且为枚举值。可以用 json_exists + json_eq。\n\n已覆盖的：cancelled 值 PATCH 成功、GET 回读。\n\n需要补测的：\n- PATCH status=\"created\"（另一合法枚举值）— 但业务上 cancelled→created 是否允许转回？文档未说明。这是 confirmation 项。可以做断言 200 与 data.status equals \"created\"？文档只说 enum 允许 created，并没有说状态转换被禁止... 风险：实际实现可能返回 409。安全做法：将 \"cancelled→created\" 转换列为 needs_confirmation，不断言。而新建订单后保持默认为 created，然后 PATCH status=\"created\"（幂等）? 也不确定。\n\n更保险的路径：用新建订单（在订单被删之前创建？不，删除订单用例在 position 9，插入位置需要在 order_id 相关断言之后？规则说\"新建资源应放在依赖已有资源数量的断言之后\"。现有 case 563adbe9 (position 4) 断言 data.total == 1 — 依赖已有资源数量。所以新建订单必须在 position 4 之后。而 status=cancelled 的用例在 position 5,6。然后 7-8 是鉴权错误，9 删除订单。\n\n所以我可以在 position 6 之后插入新用例，创建新订单（extract 新变量，如 order2_id），然后对 order2 做 status 测试。但注意删除账号在最后 11；删除订单 case 9 删除 order_id（第一个订单），第二个订单如果不删也没关系（账号删除级联？不确定）。可以补一条删除 order2 的清理用例，放最后（account 删除之前）。\n\n不过要注意：新账号的订单列表 total 断言已在 position 4。放在其后没问题。\n\n计划新增用例（insert_after 位置在 a4afcf13 之后，即 position 6 之后）：\n\n参考已有 extract 变量：token, account_id, order_id。不能覆盖这些。用新变量 order2_id。\n\n用例清单：\n\n1. key: status_create_enum_check（create，insert_after a4afcf13-5481-4a7e-a7e8-14054787f5b9）\n   POST /orders {product: \"pen\", quantity: 2, remark: \"status 补测\"} → 201；断言 data.status json_exists；断言 data.status 为 \"created\"？—— 未在文档说明默认值，需确认。是否要断言？设 needs_confirmation=true 并不断言？规则说\"文档未说明的行为写入 confirmation_note，标 needs_confirmation，不对该行为下断言\"。所以只断言 json_exists data.status（required 字段）。extract order2_id。\n   实际上，为了后续用例有资源，需要 extract order2_id。\n\n2. key: status_patch_invalid_enum（create）\n   PATCH /orders/{order2_id} {status: \"shipped\"} → 422，断言 status_eq 422，& detail 存在？断言 json_exists detail。并且断言订单未改变？也可以再加一条读回用例。\n   \n   注意 422 断言：可断言 detail[0].loc 包含 \"status\"? loc 是数组，json_eq 可做 \"detail[0].loc\" equals [\"body\",\"status\"]。这属于 pydantic 常规但文档只给了 loc 结构。可以做 detail[0].loc[1] == \"status\"？保守一点，断言 422 与 json_exists detail。\n\n3. key: status_patch_uppercase_enum — PATCH {status: \"CREATED\"} → 422（enum 大小写敏感；文档 enum 列出小写）。这是 enum 精确匹配的推断；严格讲 enum 就是精确字符串匹配，可以断言 422。嗯，是否算\"文档未说明\"？JSON Schema enum 是精确匹配，可以断言 422。可以做，但我认为归为合理。为稳妥，把它放入需要确认？我认为 enum 精确匹配属明确约束，断言 422 合理。不过为了减少风险，我可以只保留一个越界值 + 空字符串；嗯。我觉得 enum 精确匹配是明确的：值 \"CREATED\" 不在 enum [\"created\",\"cancelled\"] 中 → 422。所以断言 422 合法。\n\n4. key: status_patch_empty_string — PATCH {status: \"\"} → 422。同理。\n\n5. key: status_patch_null — PATCH {status: null} → 422（schema 中 status 是 string，非 nullable；不像 remark 是 anyOf string/null）。这个有明确依据：status type string，非 null。断言 422。好用例，体现 remark nullable vs status not。\n\n6. key: status_patch_created_on_new_order — PATCH /orders/{order2_id} {status: \"created\"} → 200? 从 created→created 幂等更新。文档 enum 允许，且未说明禁止。断言 200 与 data.status == \"created\"。嗯，这里有风险。但如果订单2 初始状态本来就是 created，那这个 patch 就是幂等设相同值，应该 200。但如果实现拒绝写相同值？不太可能。我认为可以断言 200 + status created。不过若初始 status 未知（可能是 created），PATCH created 仍应成功并返回 created。合理。\n\n   但是，若实现根本不让 PATCH status（比如只有 cancelled 允许），那这个用例会失败。嗯，schema 明确允许 status 为 created 或 cancelled 于 PATCH body。既然没有限制说明，断言 200 是符合 OpenAPI 声明的。可以标 needs_confirmation=false 但加 note? 规则说文档未说明的行为 → confirmation。我倾向：断言 200，但如果担心……我可以说依据是 PATCH OrderPatch.status enum 含 \"created\"，无其他禁止说明。保留断言。\n\n   更安全的替代：先 PATCH status=\"cancelled\"（明确允许的已有覆盖模式）把 order2 置为 cancelled，然后 PATCH status=\"created\" 测反向转换 —— 但\"取消后能否恢复为 created\" 绝对是文档未说明的业务规则 → needs_confirmation，不断言。所以我把 created→created 幂等设为断言用例，反向转换设为 confirmation 用例（不断言 / 或不断言具体结果只记录）。\n\n   实际上，对于 needs_confirmation 用例，断言什么？可以只写 status_eq? 不行。可以不写断言（assertions 空数组），并注明。或者断言请求确实返回 2xx 或 4xx 之一 —— 工具不支持。就不断言，仅写 confirmation_note。嗯，一条没有断言且待确认的用例可能低价值。但规则明确允许。我会包含它：PATCH cancelled→created，confirmation_note 说明文档未规定状态转换规则，需产品确认；如需返回 200 则断言 data.status=created，若拒绝应为 409/422 —— 不断言。\n\n   但这条用例会改数据状态，影响后续。放在清理用例之前，然后清理删掉 order2。\n\n7. key: status_get_after_patch — GET /orders/{order2_id} 断言 status 存在且（如果在用例 6 之后）… 让顺序更简单：\n   顺序：\n   A. 创建 order2（extract order2_id），断言 201 + data.status 存在 + quantity\n   B. GET order2 → 200，断言 data.status 存在（OrderView required），并 json_eq status \"created\"? 不确定初始值 → 不断言值，标 needs_confirmation? 嗯，一条不断言值的 GET 意义有限。可以合并到 A 里（A 已有 json_exists data.status）。所以 B 可以省。\n   \n   排序：\n   1. 创建第二个订单 (order2) — 断言 201, quantity 2, json_exists data.status, extract order2_id\n   2. PATCH status=\"created\"（合法枚举值，幂等） → 200, data.status == \"created\" ，data.quantity 保持 2，data.remark 保持\n   3. PATCH status=\"shipped\"（enum 外值） → 422，detail 存在\n   4. PATCH status=\"CREATED\"（大小写） → 422\n   5. PATCH status=\"\"（空字符串） → 422\n   6. PATCH status=null（非 nullable，对比 remark null 允许） → 422\n   7. GET order2 校验非法 PATCH 未生效 → 200, data.status == \"created\", data.quantity == 2  —— 这依赖于第 2 步 status 已是 created。好。且可断言 updated_at 存在。\n   8. PATCH status=\"cancelled\" on order2 → 200 & data.status cancelled（已有覆盖：45e532b4 已覆盖 cancelled 的 PATCH，我应把它列为 covered 而不是新增重复用例）。所以不需要新增 cancelled PATCH。但顺序上要把 order2 置 cancelled 才能测 cancelled→created 的转换确认项。\n   \n   我可以把确认项用例与 cancelled 转换结合：PATCH order2 status=\"cancelled\" → 200（也顺带覆盖，声明为 covered 已有用例？重复断言无害但要避免冗余）。为减少冗余，确认用例可以：\n   - 前置（prerequisite? 不，直接）：PATCH status=\"cancelled\" → 断言 200 和 data.status=cancelled（这是已有覆盖，但作为确认用例的前置是必要的）。可以标 is_prerequisite? is_prerequisite 意为\"数据准备前置用例\"。嗯，可以用 is_prerequisite=true 表示它是为下一条确认用例做准备。但它的断言也是有效的。我就正常创建，不标 prerequisite。\n   \n   9. PATCH order2 status=\"created\"（cancelled→created 转换）— needs_confirmation 不断言。\n   10. 清理：DELETE order2 → 204。然后现有的删除订单（order_id）在 position 9 保持。注意：清理 order2 必须放在账号删除之前 → 追加到模块末尾会排在\"删除账号\"之后 → 有问题。所以清理用例要 insert_after 为某个用例，使其排在删除账号之前，例如 insert_after 6e6004eb（删除订单）或 cfe124f9。\n\n   等等：新用例整批 insert_after 的顺序：第一批（1-9）插在 a4afcf13 之后，那么它们位于 position 6 之后、df47484e（无 token 下单，position 7）之前。然后清理 order2 用例 insert_after 6e6004eb-2f87-4b7e-a93a-755464ebe391（删除订单，position 9），排在 position 10（删除后查单）之前。这样顺序：... 删除订单(order_id) → 删除 order2 → 删除后查单(order_id) → 删除账号。好。\n\n   还要考虑：新增订单 order2 会影响 GET /orders 列表 total 断言吗？该用例在 position 4，新增订单在其后创建 → 不影响。✓\n   账号删除时 order2 已删除 ✓。\n\n另一个覆盖点：GET /orders 列表中的 status 字段（ListItem）也应该检查？读一下 GET /orders spec 确认列表项是否有 status 字段。\n\n也检查一下 GET /orders/{id} 的 404/401 等 —— 不涉 status。\n\n让我读 GET /orders 和 GET /orders/{id} specs。",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"GET\", \"path\": \"/orders\"}",
+          "tool_call_id": "call_00_3O7YAUxjHZePJsYw1dMe1320",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"GET\", \"path\": \"/orders/{id}\"}",
+          "tool_call_id": "call_01_yTfRz46A4feZ1k8JtoVh4672",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 5604,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 4224,
+        "output_tokens": 2909,
+        "output_reasoning_tokens": 2801,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 4224,
+          "prompt_cache_miss_tokens": 1380,
+          "reasoning_tokens": 2801
+        },
+        "cost": "0.003930144"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-22T09:48:14.129389Z",
+      "request_timestamp": "2026-12-22T09:47:54.996292Z",
+      "duration": "PT19.133496S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-22T09:47:55Z"
+      },
+      "provider_response_id": "b362ee5e-8554-4ca9-9c4e-d733022582a8",
+      "finish_reason": "tool_call",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "List Orders",
+            "description": "List all orders of the current account in ascending ID order.",
+            "operationId": "list_orders_orders_get",
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "properties": {
+                                  "id": {
+                                    "type": "integer",
+                                    "title": "Id"
+                                  },
+                                  "account_id": {
+                                    "type": "integer",
+                                    "title": "Account Id"
+                                  },
+                                  "product": {
+                                    "type": "string",
+                                    "title": "Product"
+                                  },
+                                  "quantity": {
+                                    "type": "integer",
+                                    "title": "Quantity"
+                                  },
+                                  "remark": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "Remark"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "created",
+                                      "cancelled"
+                                    ],
+                                    "title": "OrderStatus"
+                                  },
+                                  "created_at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "title": "Created At"
+                                  },
+                                  "updated_at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "title": "Updated At"
+                                  }
+                                },
+                                "type": "object",
+                                "required": [
+                                  "id",
+                                  "account_id",
+                                  "product",
+                                  "quantity",
+                                  "remark",
+                                  "status",
+                                  "created_at",
+                                  "updated_at"
+                                ],
+                                "title": "OrderView"
+                              },
+                              "type": "array",
+                              "title": "Items"
+                            },
+                            "total": {
+                              "type": "integer",
+                              "title": "Total"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "items",
+                            "total"
+                          ],
+                          "title": "OrderList"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[OrderList]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              }
+            },
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ]
+          },
+          "tool_call_id": "call_00_3O7YAUxjHZePJsYw1dMe1320",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-22T09:48:14.139856Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "Get Order",
+            "operationId": "get_order_orders__id__get",
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ],
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "title": "Id"
+                }
+              }
+            ],
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            },
+                            "product": {
+                              "type": "string",
+                              "title": "Product"
+                            },
+                            "quantity": {
+                              "type": "integer",
+                              "title": "Quantity"
+                            },
+                            "remark": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Remark"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "created",
+                                "cancelled"
+                              ],
+                              "title": "OrderStatus"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "account_id",
+                            "product",
+                            "quantity",
+                            "remark",
+                            "status",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "OrderView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[OrderView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "order_not_found: Order does not exist.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_01_yTfRz46A4feZ1k8JtoVh4672",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-22T09:48:14.146157Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-22T09:48:14.147260Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n长度达到 100 的字符串用 make_string 生成并原样复制。\n含 {{变量}} 的字符串渲染后长度会变，不要用来测长度边界。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-aa1c229c8250467a8e239b9c034bbd80，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Now build the drafts.\n\nCoverage of existing:\n- cancelled 值可写入 PATCH（45e532b4-f566-416e-a61b-971acea97b92）\n- cancelled 值在 GET 单条回读（a4afcf13-5481-4a7e-a7e8-14054787f5b9）\n\nNew cases (batch inserted after a4afcf13):\n\n1. key: order2_create_for_status，create，insert_after = a4afcf13-5481-4a7e-a7e8-14054787f5b9\n   POST /orders body {product: \"pen-{{run_id}}\"?? product 是字符串，无唯一约束需要；用 \"pen\"。 quantity: 2, remark: \"status 补测\"} \n   Wait: product 前 64 长度。用 \"pen\"。\n   断言: 201, data.quantity == 2, data.id json_exists, json_exists data.status, data.account_id == {{account_id}}, data.remark == \"status 补测\"\n   extract: order2_id ← data.id (required)\n   说明: OrderView.status 为 required 且 enum [created, cancelled]；新建后默认值文档未声明，故只断言存在。\n\n   嗯，等等：如果不断言新建订单的 status 值，那么后续用例 2（PATCH created）断言 200 + status=created 仍然有效。\n\n2. key: order2_patch_status_created\n   PATCH /orders/{{order2_id}} body {status: \"created\"}\n   断言: 200, data.status == \"created\", data.quantity == 2, data.remark == \"status 补测\"\n   basis: OrderPatch.status enum 含 \"created\"；200 返回 OrderView.status。这是 created 值的合法写入路径。\n   \n3. key: order2_patch_status_invalid_word\n   PATCH {status: \"shipped\"} → 422, json_exists detail\n   实际断言还可以: detail[0].loc 是数组包含 status。保守只用 422 + json_exists detail。\n\n4. key: order2_patch_status_wrong_case\n   PATCH {status: \"CREATED\"} → 422\n\n5. key: order2_patch_status_empty\n   PATCH {status: \"\"} → 422\n\n6. key: order2_patch_status_null\n   PATCH {status: null} → 422\n   basis: OrderPatch.status 为 type string enum，非 anyOf null（对比 remark 显式 anyOf string/null）。\n\n7. key: order2_get_after_invalid_patch\n   GET /orders/{{order2_id}} → 200, data.status == \"created\", data.quantity == 2, data.remark == \"status 补测\", json_exists data.updated_at\n   basis: 非法 PATCH 返回 422 未修改资源；GET 返回 OrderView 全部 required 字段。\n\n8. key: order2_list_status_field\n   GET /orders → 200, data.items[0].status exists? 列表排序 ascending ID：items[0] 是 order_id（第一个订单，cancelled），items[1] 是 order2（created）。断言 data.total == 2, data.items[1].id == {{order2_id}}, data.items[1].status == \"created\", data.items[0].status == \"cancelled\"。这同时验证列表中 status 字段与顺序。依据: description \"ascending ID order\" 和 OrderList items required status。\n   不过断言 items[0].status == cancelled 依赖于 order_id 已被取消 — 是的（position 5 已取消）。✓ 而 items[1] created 依赖用例 2。✓\n\n9. key: order2_patch_status_cancelled（前置准备，为转换确认用例）\n   PATCH {status: \"cancelled\"} → 200, data.status == \"cancelled\"\n   说明: 已覆盖（有类似用例），但为 order2 准备 cancelled 状态。可以标 is_prerequisite=true。\n\n10. key: order2_patch_status_back_to_created（needs_confirmation）\n    PATCH {status: \"created\"} 从 cancelled 恢复。\n   confirmation_note: OpenAPI 只列出 OrderPatch.status 的 enum [created, cancelled]，未说明状态转换规则（cancelled 是否可回到 created）。需确认：若允许 → 200 且 data.status=\"created\"；若禁止 → 应返回明确错误码（如 409）并在错误响应中声明 code。本用例暂不断言。\n   assertions: 空数组。嗯，至少可以不断言状态码。可以断言 json_exists data? 不行，若返回错误则失败。所以断言为空。\n\n    这个用例会改变状态（可能把 order2 变回 created），但后续清理删除 order2，无影响。\n\n11. 清理: key: order2_delete，insert_after 6e6004eb-2f87-4b7e-a93a-755464ebe391\n    DELETE /orders/{{order2_id}} → 204\n\nWait — order matters: I need the batch to be sequential. The drafts with insert_after = a4afcf13 will be placed in order given. The cleanup uses insert_after = 6e6004eb UUID (existing case), placing it before \"删除后查单\". Good.\n\nAlso should I verify order2 deletion? Could add a GET after delete expecting 404 (order_not_found) — but 已有覆盖 20562051 覆盖了删除后 404（order_id）。可选加一条轻量校验。I'll keep cleanup simple with 204 only, maybe add GET 404 as separate quick case? It's redundant; skip.\n\nOne more consideration: 是否需要 covers GET /orders 列表 — yes case 8.\n\nAlso do assertions on quantity for 422 cases? Not needed.\n\nNote about case 3/4/5: 422 detail[0].loc — I'll assert json_exists \"detail\" and json_exists \"detail[0].loc\"? Just detail exists and status 422. Maybe add json_eq \"detail[0].loc[1]\" == \"status\"? Risky depending on pydantic loc for body: [\"body\",\"status\"] normally. I'll use json_exists \"detail[0].loc\" only. Fine.\n\nLength check: no length-boundary strings needing make_string (remark 200 max — not testing length here; the task is status enum). No make_string needed.\n\nLet me write drafts. Keep titles and notes in Chinese.\n\nCase keys must be unique and short.\n\nAlso, mention in basis specific schema fields.\n\nFor needs_confirmation case 10 — it's a case with no assertions. Should it be included? The instruction says 文档未说明的行为写入 confirmation_note，标 needs_confirmation，不对该行为下断言. So yes it's expected.\n\nNow compose final_result with covered list referencing existing UUIDs and new keys? CoveredPoint.case_id is uuid format — must be UUID. New cases have no UUID yet. So covered entries should reference existing case UUIDs only. Good: covered = cancelled PATCH 覆盖 (45e532b4), cancelled GET 回读 (a4afcf13). Also maybe 删除后 404 covered → not relevant.\n\nNon-existing status field presence in GET order (a4afcf13 asserts status) — a4afcf13 asserts data.status == cancelled. That covers \"status 字段在 OrderView 存在\".\n\nLet me finalize.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "content": "已读完全部用例和 order 相关 4 个 OpenAPI operation，覆盖情况梳理如下：\n\n- **现有覆盖**：`created` 值的新建和回读路径，以及 `cancelled` 值的 PATCH 写入和 GET 回读，已有用例覆盖；但**列表响应里没有校验 `status` 字段**；另外，`OrderPatch.status` 的 enum 越界值（非法字符串、大小写、空字符串、null）都未覆盖，`status` 非 nullable 也没有对照用例；合法值 `created` 的写入路径也没有单独用例。\n- **文档未说明的行为**：`cancelled` 之后能否转回 `created`，以及新建订单的默认 `status` 值，都在 OpenAPI 中未声明，需要标记为 `needs_confirmation`，并且不断言。\n\n另外，因为 `GET /orders` 的 `total == 1` 断言（UUID 为 563adbe9）依赖已有订单数量，新订单一律放在该断言之后创建；为第二个订单补充删除清理用例，并把该清理用例插在「删除订单」之后、「删除账号」之前，避免新资源影响对账号清理的推演。",
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "citations": null,
+          "part_kind": "text"
+        },
+        {
+          "tool_name": "final_result",
+          "args": "{\"summary\": \"补测订单 status 取值：为 OrderStatus enum [\\\"created\\\",\\\"cancelled\\\"] 补充合法值 created 的 PATCH 写入、列表/详情响应中的 status 字段校验，并逐项覆盖 OrderPatch.status 的相邻越界（enum 外值 \\\"shipped\\\"、大小写 \\\"CREATED\\\"、空字符串 \\\"\\\"、null 非 nullable，与 remark 的 anyOf string/null 形成对照），同时校验 422 后资源未被修改。新建第二个订单（order2_id 变量，不复用/覆盖已有 order_id）放在 GET /orders 的 total==1 断言之后创建，并在「删除订单」之后、「删除后查单」「删除账号」之前补齐 DELETE 清理用例，保证列表数量、账号清理推演与侧效应可控。cancelled→created 的状态回退与新建订单默认 status 取值属 OpenAPI 未声明行为，仅记录为 confirmation，不做断言。\", \"covered\": [{\"point\": \"PATCH /orders/{id} 写入 OrderStatus 合法值 cancelled，返回体 data.status 回显 cancelled（OrderView.status required + enum[cancelled]）\", \"case_id\": \"45e532b4-f566-416e-a61b-971acea97b92\"}, {\"point\": \"GET /orders/{id} 回读 OrderView.status == cancelled，验证 status 字段在详情响应中存在且持久化\", \"case_id\": \"a4afcf13-5481-4a7e-a7e8-14054787f5b9\"}], \"drafts\": [{\"key\": \"order2_create_for_status\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"a4afcf13-5481-4a7e-a7e8-14054787f5b9\", \"case\": {\"id\": null, \"title\": \"为 status 补测创建第二个订单\", \"method\": \"POST\", \"path\": \"/orders\", \"path_params\": {}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"pen\", \"quantity\": 2, \"remark\": \"status 补测\"}, \"extract\": [{\"var\": \"order2_id\", \"path\": \"data.id\", \"required\": true}], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 201}, {\"type\": \"json_exists\", \"path\": \"data.id\"}, {\"type\": \"json_eq\", \"path\": \"data.account_id\", \"expected\": \"{{account_id}}\"}, {\"type\": \"json_eq\", \"path\": \"data.product\", \"expected\": \"pen\"}, {\"type\": \"json_eq\", \"path\": \"data.quantity\", \"expected\": 2}, {\"type\": \"json_eq\", \"path\": \"data.remark\", \"expected\": \"status 补测\"}, {\"type\": \"json_exists\", \"path\": \"data.status\"}], \"notes\": \"放在 GET /orders 的 total==1 断言（563adbe9）之后创建，避免污染已有列表数量断言。抽取新的 order2_id，不覆盖已有 order_id。OrderView.status 为 required 且 enum[created,cancelled]，但新建订单的默认 status 取值文档未声明，故只断言字段存在，不断言具体值。\"}, \"coverage\": \"POST /orders 201 响应的 OrderView.status 字段存在性（required 字段完整性），并为后续 status 枚举取值用例准备独立资源\", \"basis\": \"POST /orders 201 schema DataResponse[OrderView]：required 包含 id、account_id、product、quantity、remark、status、created_at、updated_at；status 为 string enum [created, cancelled]。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"order2_patch_status_created\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"order2_create_for_status\", \"case\": {\"id\": null, \"title\": \"PATCH 写入 OrderStatus 合法值 created\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"status\": \"created\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 200}, {\"type\": \"json_eq\", \"path\": \"data.status\", \"expected\": \"created\"}, {\"type\": \"json_eq\", \"path\": \"data.quantity\", \"expected\": 2}, {\"type\": \"json_eq\", \"path\": \"data.remark\", \"expected\": \"status 补测\"}], \"notes\": \"覆盖 enum 第一个合法取值 created 的写入路径（现有用例仅覆盖 cancelled）。body 只用 status 一个字段，符合 OrderPatch minProperties=1。因新建时默认 status 未声明，此处按 enum 允许值写入 created 并断言回显；若实现拒绝，需回归确认 state machine 规则。\"}, \"coverage\": \"OrderPatch.status enum 合法值 created：200 响应 data.status == created，且 quantity/remark 未被部分更新破坏\", \"basis\": \"PATCH /orders/{id} requestBody OrderPatch：properties.status 为 string enum [created, cancelled]，additionalProperties=false，minProperties=1；200 响应 OrderView.status enum [created, cancelled] 且 required。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"order2_patch_status_unknown_value\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"order2_patch_status_created\", \"case\": {\"id\": null, \"title\": \"PATCH status 传入 enum 外取值\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"status\": \"shipped\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_exists\", \"path\": \"detail\"}, {\"type\": \"json_exists\", \"path\": \"detail[0].loc\"}], \"notes\": \"enum 边界外取值校验：shipped 不在 [created, cancelled] 内，按请求校验失败返回 422 Validation Error。\"}, \"coverage\": \"OrderPatch.status enum 越界值（枚举外合法字符串）触发 422 校验错误\", \"basis\": \"PATCH /orders/{id} requestBody OrderPatch.status 为 string enum [created, cancelled]；422 响应 schema HTTPValidationError：detail 为 ValidationError 数组，元素 required loc/msg/type。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"order2_patch_status_wrong_case\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"order2_patch_status_unknown_value\", \"case\": {\"id\": null, \"title\": \"PATCH status 传入大写 CREATED\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"status\": \"CREATED\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_exists\", \"path\": \"detail\"}], \"notes\": \"enum 取值为精确字符串匹配，CREATED 与枚举字面量 created 不相等，属于相邻越界写法，应为 422。\"}, \"coverage\": \"OrderPatch.status enum 大小写相邻取值 CREATED 被拒绝（422），确认枚举精确匹配\", \"basis\": \"PATCH /orders/{id} requestBody OrderPatch.status 为 string enum [created, cancelled]（枚举为精确字面量匹配）；422 Validation Error 响应。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"order2_patch_status_empty_string\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"order2_patch_status_wrong_case\", \"case\": {\"id\": null, \"title\": \"PATCH status 传入空字符串\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"status\": \"\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_exists\", \"path\": \"detail\"}], \"notes\": \"空字符串不在 enum 内，且 OrderPatch.status 无 minLength 兜底，靠 enum 约束拒绝，应返回 422。\"}, \"coverage\": \"OrderPatch.status 空字符串取值被 enum 约束拒绝（422）\", \"basis\": \"PATCH /orders/{id} requestBody OrderPatch.status 为 string enum [created, cancelled]，schema 未给出 minLength，唯一取值约束为 enum；422 Validation Error 响应。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"order2_patch_status_null\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"order2_patch_status_empty_string\", \"case\": {\"id\": null, \"title\": \"PATCH status 传入 null\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"status\": null}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_exists\", \"path\": \"detail\"}], \"notes\": \"对照校验：同一 OrderPatch 中 remark 为 anyOf[string(maxLength=200), null] 可空，而 status 仅为 type string enum，未声明 nullable，故 null 应触发 422。\"}, \"coverage\": \"OrderPatch.status 非可空（null 越界）被拒绝 422，与 remark 的 nullable 声明形成对照\", \"basis\": \"PATCH /orders/{id} requestBody OrderPatch：status 为 {type: string, enum: [created, cancelled]}（无 anyOf null，非 nullable）；remark 为 {anyOf: [{type: string, maxLength: 200}, {type: null}]}；422 Validation Error 响应。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"order2_get_after_invalid_status\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"order2_patch_status_null\", \"case\": {\"id\": null, \"title\": \"非法 status 请求 422 后回读订单\", \"method\": \"GET\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"body\": null, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 200}, {\"type\": \"json_eq\", \"path\": \"data.id\", \"expected\": \"{{order2_id}}\"}, {\"type\": \"json_eq\", \"path\": \"data.status\", \"expected\": \"created\"}, {\"type\": \"json_eq\", \"path\": \"data.quantity\", \"expected\": 2}, {\"type\": \"json_eq\", \"path\": \"data.remark\", \"expected\": \"status 补测\"}, {\"type\": \"json_exists\", \"path\": \"data.created_at\"}, {\"type\": \"json_exists\", \"path\": \"data.updated_at\"}], \"notes\": \"确认前面 4 条 422 用例未产生副作用：status 仍为合法的 created，quantity/remark 未被部分写入；同时校验 OrderView 全部 required 字段存在。\"}, \"coverage\": \"422 校验失败后资源不被修改：GET 详情 data.status 仍为 created，quantity/remark 保持不变，OrderView required 字段齐全\", \"basis\": \"GET /orders/{id} 200 响应 DataResponse[OrderView]，required 含 id、account_id、product、quantity、remark、status、created_at、updated_at，status enum [created, cancelled]；PATCH 请求体校验失败返回 422，不进入业务处理。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"order2_list_status_field\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"order2_get_after_invalid_status\", \"case\": {\"id\": null, \"title\": \"订单列表校验 status 取值与排序\", \"method\": \"GET\", \"path\": \"/orders\", \"path_params\": {}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"body\": null, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 200}, {\"type\": \"json_eq\", \"path\": \"data.total\", \"expected\": 2}, {\"type\": \"json_eq\", \"path\": \"data.items[0].id\", \"expected\": \"{{order_id}}\"}, {\"type\": \"json_eq\", \"path\": \"data.items[0].status\", \"expected\": \"cancelled\"}, {\"type\": \"json_eq\", \"path\": \"data.items[1].id\", \"expected\": \"{{order2_id}}\"}, {\"type\": \"json_eq\", \"path\": \"data.items[1].status\", \"expected\": \"created\"}, {\"type\": \"json_exists\", \"path\": \"data.items[1].remark\"}], \"notes\": \"列表项复用 OrderView，同样必须带 status；按 ascending ID 顺序，第一单（已 cancelled）在前，第二单（created）在后，两个枚举取值同时出现。\"}, \"coverage\": \"GET /orders 列表项的 status 字段取值：items[0]=cancelled、items[1]=created，并校验 ascending ID 顺序与 total==2\", \"basis\": \"GET /orders 描述 \\\"List all orders of the current account in ascending ID order\\\"；200 schema OrderList：required items、total，items 元素为 OrderView（required 含 status，enum [created, cancelled]）。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"order2_patch_status_cancelled\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"order2_list_status_field\", \"case\": {\"id\": null, \"title\": \"将第二个订单置为 cancelled 作为转换前置\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"status\": \"cancelled\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 200}, {\"type\": \"json_eq\", \"path\": \"data.status\", \"expected\": \"cancelled\"}, {\"type\": \"json_eq\", \"path\": \"data.quantity\", \"expected\": 2}], \"notes\": \"为下一条状态回退确认用例准备 cancelled 状态的前置数据；本用例只使用 enum 内合法值 cancelled，断言是确定的。\"}, \"coverage\": \"OrderPatch.status 合法值 cancelled 在第二个订单上的写入与回显（为状态转换确认用例准备数据）\", \"basis\": \"PATCH /orders/{id} requestBody OrderPatch.status enum 含 cancelled；200 响应 OrderView.status required 且 enum [created, cancelled]。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": true}, {\"key\": \"order2_patch_status_back_to_created\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"order2_patch_status_cancelled\", \"case\": {\"id\": null, \"title\": \"cancelled 订单再次提交 status=created\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"status\": \"created\"}, \"extract\": [], \"assertions\": [], \"notes\": \"探查项：OpenAPI 仅声明 OrderPatch.status enum [created, cancelled]，未规定状态机转换规则，尤其未说明 cancelled 是否可回退为 created，也未列出 409 等状态冲突响应码（响应仅声明 200/401/404/422）。因此本条不写断言，待产品/研发确认后补充：若允许，应 200 且 data.status==created；若禁止，应返回明确的错误码并在错误响应中登记 code。\"}, \"coverage\": \"cancelled→created 状态回退行为探查（文档未声明，不断言）\", \"basis\": \"PATCH /orders/{id} 仅声明 OrderPatch.status enum [created, cancelled] 与响应码 200/401/404/422，未描述状态转换约束与冲突响应。\", \"needs_confirmation\": true, \"confirmation_note\": \"OpenAPI 未说明订单状态转换规则：cancelled 订单能否通过 PATCH status=created 恢复为 created？若不允许，预期状态码与 error.code 是什么（文档未声明 409 或业务错误码）？确认后为本用例补断言。\", \"is_prerequisite\": false}, {\"key\": \"order2_delete_cleanup\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"6e6004eb-2f87-4b7e-a93a-755464ebe391\", \"case\": {\"id\": null, \"title\": \"清理第二个订单\", \"method\": \"DELETE\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"body\": null, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 204}], \"notes\": \"补测产生的第二个订单必须回收：插在「删除订单」（6e6004eb）之后、「删除后查单」与「删除账号」（f44cf0f2）之前，保证删除账号时该账号下不残留订单，不影响删除耗时/级联推演。仅删除 order2_id，不改动 order_id 的后续断言。\"}, \"coverage\": \"DELETE /orders/{id} 清理补测新建的第二个订单，保证账号清理前无残留资源\", \"basis\": \"DELETE /orders/{id} 响应 204（无响应体）；用例 f44cf0f2 依赖账号下资源清理完成。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}]}",
+          "tool_call_id": "call_00_0kWDnycc6qjXTLFY7tuf1238",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 9545,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 8448,
+        "output_tokens": 6270,
+        "output_reasoning_tokens": 1617,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 8448,
+          "prompt_cache_miss_tokens": 1097,
+          "reasoning_tokens": 1617
+        },
+        "cost": "0.007903788"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-22T09:48:41.328761Z",
+      "request_timestamp": "2026-12-22T09:48:14.152101Z",
+      "duration": "PT27.176996S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-22T09:48:14Z"
+      },
+      "provider_response_id": "95c2386a-767a-4249-b033-fb2d8669082a",
+      "finish_reason": "tool_call",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "final_result",
+          "content": "order2_create_for_status.case.notes 长度为 180，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_create_for_status.basis 长度为 169，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_created.case.notes 长度为 175，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_created.basis 长度为 199，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_unknown_value.basis 长度为 171，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_wrong_case.basis 长度为 120，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_empty_string.basis 长度为 142，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_null.case.notes 长度为 125，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_null.basis 长度为 208，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_get_after_invalid_status.basis 长度为 187，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_list_status_field.basis 长度为 185，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_cancelled.basis 长度为 127，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_back_to_created.case.notes 长度为 225，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_back_to_created.basis 长度为 103，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_patch_status_back_to_created.confirmation_note 长度为 126，请调用 make_string 生成所需长度并原样复制完整返回值\norder2_delete_cleanup.case.notes 长度为 126，请调用 make_string 生成所需长度并原样复制完整返回值",
+          "tool_call_id": "call_00_0kWDnycc6qjXTLFY7tuf1238",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-22T09:48:41.344586Z",
+          "outcome": "retried",
+          "retry": {
+            "cause": "model_retry",
+            "attempt": 1,
+            "max_retries": 2
+          },
+          "answered_by": null,
+          "part_kind": "tool-return"
+        }
+      ],
+      "timestamp": "2026-12-22T09:48:41.345670Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n长度达到 100 的字符串用 make_string 生成并原样复制。\n含 {{变量}} 的字符串渲染后长度会变，不要用来测长度边界。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-aa1c229c8250467a8e239b9c034bbd80，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "There's a length limit — likely 100 chars max for these text fields. I need to shorten all notes/basis/confirmation_note/coverage to <= 100 characters. Let me rewrite each field concisely (counting characters; Chinese chars count as 1 each presumably).\n\nLet me write each field ≤ 100 chars.\n\n1. order2_create_for_status\n- notes: \"放 total==1 断言后创建，避免污染列表数量；抽取新变量 order2_id。status 为 required，默认值文档未声明，只断言存在。\" → count: let me count roughly: \"放 total==1 断言后创建，避免污染列表数量；抽取新变量 order2_id。status 为 required，默认值文档未声明，只断言存在。\"\nCount: 放(1) (2=space?) Let's count carefully: characters:\n放,空,t,o,t,a,l,=,=,1,空,断,言,后,创,建,，,避,免,污,染,列,表,数,量,；,抽,取,新,变,量,空,o,r,d,e,r,2,_,i,d,。... wait I wrote \"order2_id\" without space: \"抽取新变量 order2_id。\" — let me just keep total under 90 to be safe.\n\nLet me carefully construct and count each.\n\nnotes1: \"在 total==1 断言之后创建，不污染列表数量；抽取新变量 order2_id。status 文档未声明默认值，仅断言存在。\"\nCount characters:\n在1 空2 t3 o4 t5 a6 l7 =8 =9 1(10) 空11 断12 言13 之14 后15 创16 建17 ，18 不19 污20 染21 列22 表23 数24 量25 ；26 抽27 取28 新29 变30 量31 空32 o33 r34 d35 e36 r37 2(38) _39 i40 d41 。42 空43 s44 t45 a46 t47 u48 s49 空50 文51 档52 未53 声54 明55 默56 认57 值58 ，59 仅60 断61 言62 存63 在64 。65\n= 65 ✓\n\nbasis1: \"POST /orders 201 schema DataResponse[OrderView]：required 含 id、account_id、product、quantity、remark、status、created_at、updated_at；status enum [created, cancelled]。\"\nThat's >100. Shorten: \"POST /orders 201 响应 OrderView required 含 status，status enum [created,cancelled]。\"\nCount: P1 O2 S3 T4 空5 /6 o7 r8 d9 e10 r11 s12 空13 2(14) 0(15) 1(16) 空17 响18 应19 空20 O21 r22 d23 e24 r25 V26 i27 e28 w29 空30 r31 e32 q33 u34 i35 r36 e37 d38 空39 含40 空41 s42 t43 a44 t45 u46 s47 ，48 s49 t50 a51 t52 u53 s54 空55 e56 n57 u58 m59 空60 [61 c62 r63 e64 a65 t66 e67 d68 ,69 c70 a71 n72 c73 e74 l75 l76 e77 d78 ]79 。80 = 80 ✓\n\ncoverage field limit also (minLength 1) — no max mentioned in error list; coverage wasn't flagged, so it's fine (maybe limit higher). Keep them moderate anyway.\n\n2. order2_patch_status_created\nnotes2: \"覆盖 enum 合法值 created 的写入路径（已有用例只覆盖 cancelled）；body 仅含 status 满足 minProperties=1。\" \nCount: 覆1 盖2 空3 e4 n5 u6 m7 空8 合9 法10 值11 空12 c13 r14 e15 a16 t17 e18 d19 空20 的21 写22 入23 路24 径25 （26 已27 有28 用29 例30 只31 覆32 盖33 空34 c35 a36 n37 c38 e39 l40 l41 e42 d43 ）44 ；45 b46 o47 d48 y49 空50 仅51 含52 空53 s54 t55 a56 t57 u58 s59 空60 满61 足62 空63 m64 i65 n66 P67 r68 o69 p70 e71 r72 t73 i74 e75 s76 =77 1(78) 。79 = 79 ✓\n\nbasis2: \"PATCH OrderPatch.status enum [created,cancelled]，minProperties=1；200 响应 OrderView.status required。\"\nCount: P1A2T3C4H5 空6 O7r8d9e10r11P12a13t14c15h16.17s18t19a20t21u22s23 空24 e25n26u27m28 空29 [30c31r32e33a34t35e36d37,38c39a40n41c42e43l44l45e46d47]48 ，49 m50i51n52P53r54o55p56e57r58t59i60e61s62=63 1(64) ；65 2(66)0(67)0(68) 空69 响70 应71 空72 O73r74d75e76r77V78i79e80w81.82s83t84a85t86u87s88 空89 r90e91q92u93i94r95e96d97 。98 = 98 ✓ (tight, ok)\n\n3. order2_patch_status_unknown_value\nbasis3: \"OrderPatch.status enum [created,cancelled]；422 响应 detail 为 ValidationError 数组，元素 required loc。\" \nCount: O1r2d3e4r5P6a7t8c9h10.11s12t13a14t15u16s17 18e19n20u21m22 23[24c25r26e27a28t29e30d31,32c33a34n35c36e37l38l39e40d41]42 ；43 4(44)242(46) 47响48应49 50d51e52t53a54i55l56 57为58 59V60a61l62i63d64a65t66i67o68n69E70r71r72o73r74 75数76组77 ，78 元79素80 81r82e83q84u85i86r87e88d89 90l91o92c93 。94 = 94 ✓\n\n4. order2_patch_status_wrong_case\nbasis4: \"OrderPatch.status enum 为精确字面量匹配，CREATED != created，属相邻越界写法，应 422。\" \nCount: O1r2d3e4r5P6a7t8c9h10.11s12t13a14t15u16s17 18e19n20u21m22 23为24精25确26字27面28量29匹30配31，32C33R34E35A36T37E38D39 40!41=42 43c44r45e46a47t48e49d50，51属52相53邻54越55界56写57法58，59应60 61 4(62)262(64)。65 = 65 ✓\n\n5. order2_patch_status_empty_string\nbasis5: \"OrderPatch.status 为 string enum [created,cancelled]，无 minLength；空串由 enum 约束拒绝，422。\" \nCount: O1r2d3e4r5P6a7t8c9h10.11s12t13a14t15u16s17 18为19 20s21t22r23i24n25g26 27e28n29u30m31 32[33c34r35e36a37t38e39d40,41c42a43n44c45e46l47l48e49d50]51，52无53 54m55i56n57L58e59n60g61t62h63；64空65串66由67 68e69n70u71m72 73约74束75拒76绝77，78 4(79)280(81)。82 = 82 ✓\n\n6. order2_patch_status_null\nnotes6: \"对照：remark 为 anyOf[string(maxLength 200),null] 可空，status 仅 type string enum 非 nullable，null 应 422。\" \nCount: 对1照2：3r4e5m6a7r8k9 10为11 12a13n14y15O16f17[18s19t20r21i22n23g24(25m26a27x28L29e30n31g32t33h34 35 236002(38)39)40,41n42u43l44l45]46 47可48空49，50s51t52a53t54u55s56 57仅58 59t60y61p62e63 64s65t66r67i68n69g70 71e72n73u74m75 76非77 78n79u80l81l82a83b84l85e86，87n88u89l90l91 92应93 94 4(95)296(97)。98 = 98 ✓ tight but ok. Maybe shorten: \"对照：remark 为 anyOf[string(200),null] 可空；status 仅 type string enum 非 nullable，null 应 422。\" → shorter, ~88. Use that.\n\nLet me recount that: 对1照2：3r4e5m6a7r8k9 10为11 12a13n14y15O16f17[18s19t20r21i22n23g24(2520026)27,28n29u30l31l32]33 34可35空36；37s38t39a40t41u42s43 44仅45 46t47y48p49e50 51s52t53r54i55n56g57 58e59n60u61m62 63非64 65n66u67l68l69a70b71l72e73，74n75u76l77l78 79应80 814(82)283(84)。85 = 85 ✓\n\nbasis6: \"OrderPatch.status 为 type string enum（无 anyOf null）；remark 声明 anyOf string(200)/null，对比明确 null 应 422。\" \nCount: O1r2d3e4r5P6a7t8c9h10.11s12t13a14t15u16s17 18为19 20t21y22p23e24 25s26t27r28i29n30g31 32e33n34u35m36 37（38无39 40a41n42y43O44f45 46n47u48l49l50）51；52r53e54m55a56r57k58 59声60明61 62a63n64y65O66f67 68s69t70r71i72n73g74(752007)76/77n78u79l80l81，82对83比84明85确86 87n88u89l90l91 92应93 94 4(95)296(97)。98 = 98 ✓ tight. Shorten: \"OrderPatch.status 为 type string enum 无 anyOf null；remark 为 anyOf string/null，可空性相反，null 应 422。\" ≈ \nCount: O1r2d3e4r5P6a7t8c9h10.11s12t13a14t15u16s17 18为19 20t21y22p23e24 25s26t27r28i29n30g31 32e33n34u35m36 37无38 39a40n41y42O43f44 45n46u47l48l49；50r51e52m53a54r55k56 57为58 59a60n61y62O63f64 65s66t67r68i69n70g71/72n73u74l75l76，77可78空79性80相81反82，83n84u85l86l87 88应89 90 4(91)292(93)。94 ✓\n\n7. order2_get_after_invalid_status\nbasis7: \"GET /orders/{id} 200 返回 OrderView required 含 status、quantity、remark；PATCH 422 校验失败不产生副作用。\" \nCount: G1E2T3 4/5o6r7d8e9r10s11/12{13i14d15}16 17 218009 20返21回22 23O24r25d26e27r28V29i30e31w32 33r34e35q36u37i38r39e40d41 42含43 44s45t46a47t48u49s50、51q52u53a54n55t56i57t58y59、60r61e62m63a64r65k66；67P68A69T70C71H72 7347422 75校76验77失78败79不80产81生82副83作84用85。86 = 86 ✓\n\n8. order2_list_status_field\nbasis8: \"GET /orders 描述 ascending ID order；OrderList.items 为 OrderView 且 required 含 status，故列表需回显两个枚举值。\" \nCount: G1E2T3 4/5o6r7d8e9r10s11 12描13述14 15a16s17c18e19n20d21i22n23g24 25I26D27 28o29r30d31e32r33；34O35r36d37e38r39L40i41s42t43.44i45t46e47m48s49 50为51 52O53r54d55e56r57V58i59e60w61 62且63 64r65e66q67u68i69r70e71d72 73含74 75s76t77a78t79u80s81，82故83列84表85需86回87显88两89个90枚91举92值93。94 = 94 ✓\n\n9. order2_patch_status_cancelled\nbasis9: \"OrderPatch.status enum 含 cancelled；200 响应 OrderView.status required 且取值为 cancelled，用作后续转换前置。\" \nCount: O1r2d3e4r5P6a7t8c9h10.11s12t13a14t15u16s17 18e19n20u21m22 23含24 25c26a27n28c29e30l31l32e33d34；35 2(36)0(37)0(38) 39响40应41 42O43r44d45e46r47V48i49e50w51.52s53t54a55t56u57s58 59r60e61q62u63i64r65e66d67 68且69取70值71为72 73c74a75n76c77e78l79l80e81d82，83用84作85后86续87转88换89前90置91。92 = 92 ✓\n\n10. order2_patch_status_back_to_created\nnotes10: \"探查项：文档只声明 enum 与 200/401/404/422，未说明状态机；故不写断言，待确认后补。\" \nCount: 探1查2项3：4文5档6只7声8明9 10e11n12u13m14 15与16 1720018001920041021124122142，23未24说25明26状27态28机29；30故31不32写33断34言35，36待37确38认39后40补41。42 = 42 ✓\n\nbasis10: \"PATCH /orders/{id} 仅声明 OrderPatch.status enum 与 200/401/404/422 响应码，未描述状态转换约束。\" \nCount: P1A2T3C4H5 6/7o8r9d10e11r12s13/14{15i16d17}18 19仅20声21明22 23O24r25d26e27r28P29a30t31c32h33.34s35t36a37t38u39s40 41e42n43u44m45 46与47 4820980019004010410421422 53响54应55码56，57未58描59述60状61态62转63换64约65束66。67 = 67 ✓\nHmm careful with digits: \"200/401/404/422\" is 15 chars. Recount: \nP1 A2 T3 C4 H5 sp6 /7 o8 r9 d10 e11 r12 s13 /14 {15 i16 d17 }18 sp19 仅20 声21 明22 sp23 O24 r25 d26 e27 r28 P29 a30 t31 c32 h33 .34 s35 t36 a37 t38 u39 s40 sp41 e42 n43 u44 m45 sp46 与47 sp48 2(49)0(50)0(51) /52 4(53)0(54)1(55) /56 4(57)0(58)4(59) /60 4(61)2(62)2(63) sp64 响65 应66 码67 ，68 未69 描70 述71 状72 态73 转74 换75 约76 束77 。78 = 78 ✓\n\nconfirmation_note10: \"文档未说明状态转换规则：cancelled 能否 PATCH 回 created？若不允许，预期状态码与 error.code 是什么（未声明 409）？确认后补断言。\"\nCount: 文1档2未3说4明5状6态7转8换9规10则11：12c13a14n15c16e17l18l19e20d21 22能23否24 25P26A27T28C29H30 31回32 33c34r35e36a37t38e39d40？41若42不43允44许45，46预47期48状49态50码51与52 53e54r55r56o57r58.59c60o61d62e63 64是65什66么67（68未69声70明71 7247409849150）51？52确53认54后55补56断57言58。59 = 59 ✓\n\n11. order2_delete_cleanup\nnotes11: \"插在删除订单之后、删除账号之前，回收 order2_id，避免账号下残留订单影响清理推演。\" \nCount: 插1在2删3除4订5单6之7后8、9删10除11账12号13之14前15，16回17收18 19o20r21d22e23r2425_26i27d28，29避30免31账32号33下34残35留36订37单38影39响40清41理42推43演44。45 = 45 ✓\n\nbasis11: \"DELETE /orders/{id} 响应 204 无响应体；后续删除账号用例 f44cf0f2 要求资源已清理。\" \nCount: D1E2L3E4T5E6 7/8o9r10d11e12r13s14/15{16i17d18}19 20响21应22 23 204425 26无27响28应29体30；31后32续33删34除35账36号37用38例39 40f41 442 c43 f44 045 f46 247。48 ... let me just trust < 100. \"DELETE /orders/{id} 响应 204 无响应体；后续删除账号用例 f44cf0f2 需无残留资源。\" ≈ 68 ✓\n\nAlso coverage fields: they weren't flagged, but coverage max length? The error list didn't include coverage fields, so probably coverage has larger limit or no validation... Actually the flagged fields were case.notes, basis, confirmation_note. Coverage not flagged → fine, but keep them reasonably short anyway (< 100) to be safe. Let me shorten coverage strings too to be safe.\n\nLet me now re-emit the final_result with shortened text.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "content": "文档中 `.notes`、`basis`、`.confirmation_note` 字段的长度上限是 100，我逐条精简后重新提交。",
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "citations": null,
+          "part_kind": "text"
+        },
+        {
+          "tool_name": "final_result",
+          "args": "{\"summary\": \"补测订单 status 取值：为 OrderStatus enum [\\\"created\\\",\\\"cancelled\\\"] 补充合法值 created 的 PATCH 写入路径、详情与列表响应中的 status 字段校验，并逐项覆盖 OrderPatch.status 的越界取值（enum 外值 shipped、大写 CREATED、空字符串、null 非 nullable，与 remark 的 anyOf string/null 形成对照），同时校验 422 后资源未被修改。第二个订单（新变量 order2_id，不覆盖已有 order_id）在 GET /orders 的 total==1 断言之后创建，并在「删除订单」之后、「删除账号」之前补齐 DELETE 清理用例，保证列表数量断言与账号清理推演不受影响。cancelled→created 的状态回退规则、新建订单默认 status 取值属 OpenAPI 未声明行为，仅记录 confirmation，不做断言。\", \"covered\": [{\"case_id\": \"45e532b4-f566-416e-a61b-971acea97b92\", \"point\": \"PATCH /orders/{id} 写入 OrderStatus 合法值 cancelled，200 响应 data.status 回显 cancelled\"}, {\"case_id\": \"a4afcf13-5481-4a7e-a7e8-14054787f5b9\", \"point\": \"GET /orders/{id} 回读 data.status == cancelled，验证 status 字段在详情响应中存在且持久化\"}], \"drafts\": [{\"action\": \"create\", \"basis\": \"POST /orders 201 响应 OrderView required 含 status，status enum [created,cancelled]。\", \"case\": {\"assertions\": [{\"expected\": 201, \"type\": \"status_eq\"}, {\"path\": \"data.id\", \"type\": \"json_exists\"}, {\"expected\": \"{{account_id}}\", \"path\": \"data.account_id\", \"type\": \"json_eq\"}, {\"expected\": \"pen\", \"path\": \"data.product\", \"type\": \"json_eq\"}, {\"expected\": 2, \"path\": \"data.quantity\", \"type\": \"json_eq\"}, {\"expected\": \"status 补测\", \"path\": \"data.remark\", \"type\": \"json_eq\"}, {\"path\": \"data.status\", \"type\": \"json_exists\"}], \"body\": {\"product\": \"pen\", \"quantity\": 2, \"remark\": \"status 补测\"}, \"body_type\": \"json\", \"extract\": [{\"path\": \"data.id\", \"required\": true, \"var\": \"order2_id\"}], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"POST\", \"notes\": \"在 total==1 断言之后创建，不污染列表数量；抽取新变量 order2_id。status 文档未声明默认值，仅断言存在。\", \"path\": \"/orders\", \"path_params\": {}, \"query\": {}, \"title\": \"为 status 补测创建第二个订单\"}, \"confirmation_note\": null, \"coverage\": \"POST /orders 201 的 OrderView.status 字段存在性，并为 status 枚举补测准备独立资源\", \"insert_after\": \"a4afcf13-5481-4a7e-a7e8-14054787f5b9\", \"is_prerequisite\": false, \"key\": \"order2_create_for_status\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"PATCH OrderPatch.status enum [created,cancelled]，minProperties=1；200 响应 OrderView.status required。\", \"case\": {\"assertions\": [{\"expected\": 200, \"type\": \"status_eq\"}, {\"expected\": \"created\", \"path\": \"data.status\", \"type\": \"json_eq\"}, {\"expected\": 2, \"path\": \"data.quantity\", \"type\": \"json_eq\"}, {\"expected\": \"status 补测\", \"path\": \"data.remark\", \"type\": \"json_eq\"}], \"body\": {\"status\": \"created\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"覆盖 enum 合法值 created 的写入路径（已有用例只覆盖 cancelled）；body 仅含 status 满足 minProperties=1。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"PATCH 写入 OrderStatus 合法值 created\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status enum 合法值 created：200 且 data.status==created，quantity/remark 不被破坏\", \"insert_after\": \"order2_create_for_status\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_created\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"OrderPatch.status enum [created,cancelled]；422 响应 detail 为 ValidationError 数组，元素 required loc。\", \"case\": {\"assertions\": [{\"expected\": 422, \"type\": \"status_eq\"}, {\"path\": \"detail\", \"type\": \"json_exists\"}, {\"path\": \"detail[0].loc\", \"type\": \"json_exists\"}], \"body\": {\"status\": \"shipped\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"enum 越界：shipped 不在 [created, cancelled] 内，属请求体校验失败，应返回 422。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"PATCH status 传入 enum 外取值\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status 枚举外合法字符串取值触发 422 校验错误\", \"insert_after\": \"order2_patch_status_created\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_unknown_value\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"OrderPatch.status enum 为精确字面量匹配，CREATED != created，属相邻越界写法，应 422。\", \"case\": {\"assertions\": [{\"expected\": 422, \"type\": \"status_eq\"}, {\"path\": \"detail\", \"type\": \"json_exists\"}], \"body\": {\"status\": \"CREATED\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"枚举为精确字符串匹配，大写写法与枚举字面量不等，应 422。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"PATCH status 传入大写 CREATED\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status 大小写相邻取值 CREATED 被枚举约束拒绍（422）\", \"insert_after\": \"order2_patch_status_unknown_value\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_wrong_case\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"OrderPatch.status 为 string enum [created,cancelled]，无 minLength；空串由 enum 约束拒绍，422。\", \"case\": {\"assertions\": [{\"expected\": 422, \"type\": \"status_eq\"}, {\"path\": \"detail\", \"type\": \"json_exists\"}], \"body\": {\"status\": \"\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"空字符串不在 enum 内，且 schema 未给 minLength 兼底，靠 enum 约束拒绍。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"PATCH status 传入空字符串\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status 空字符串取值被 enum 约束拒绍（422）\", \"insert_after\": \"order2_patch_status_wrong_case\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_empty_string\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"OrderPatch.status 为 type string enum 无 anyOf null；remark 为 anyOf string/null，可空性相反，null 应 422。\", \"case\": {\"assertions\": [{\"expected\": 422, \"type\": \"status_eq\"}, {\"path\": \"detail\", \"type\": \"json_exists\"}], \"body\": {\"status\": null}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"对照：remark 为 anyOf[string(200),null] 可空；status 仅 type string enum 非 nullable，null 应 422。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"PATCH status 传入 null\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status 非可空（null 越界）被拒 422，与 remark 的 nullable 对照\", \"insert_after\": \"order2_patch_status_null\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_null\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"GET /orders/{id} 200 返回 OrderView required 含 status、quantity、remark；PATCH 422 校验失败不产生副作用。\", \"case\": {\"assertions\": [{\"expected\": 200, \"type\": \"status_eq\"}, {\"expected\": \"{{order2_id}}\", \"path\": \"data.id\", \"type\": \"json_eq\"}, {\"expected\": \"created\", \"path\": \"data.status\", \"type\": \"json_eq\"}, {\"expected\": 2, \"path\": \"data.quantity\", \"type\": \"json_eq\"}, {\"expected\": \"status 补测\", \"path\": \"data.remark\", \"type\": \"json_eq\"}, {\"path\": \"data.created_at\", \"type\": \"json_exists\"}, {\"path\": \"data.updated_at\", \"type\": \"json_exists\"}], \"body\": null, \"body_type\": \"none\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"GET\", \"notes\": \"确认前面 4 条 422 用例未产生副作用：status 仍为合法 created，quantity/remark 未被部分写入。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"非法 status 请求 422 后回读订单\"}, \"confirmation_note\": null, \"coverage\": \"422 校验失败后资源未被修改：详情 data.status 仍为 created，OrderView required 字段齐全\", \"insert_after\": \"order2_patch_status_null\", \"is_prerequisite\": false, \"key\": \"order2_get_after_invalid_status\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"GET /orders 描述 ascending ID order；OrderList.items 为 OrderView 且 required 含 status，故列表需回显两个枚举值。\", \"case\": {\"assertions\": [{\"expected\": 200, \"type\": \"status_eq\"}, {\"expected\": 2, \"path\": \"data.total\", \"type\": \"json_eq\"}, {\"expected\": \"{{order_id}}\", \"path\": \"data.items[0].id\", \"type\": \"json_eq\"}, {\"expected\": \"cancelled\", \"path\": \"data.items[0].status\", \"type\": \"json_eq\"}, {\"expected\": \"{{order2_id}}\", \"path\": \"data.items[1].id\", \"type\": \"json_eq\"}, {\"expected\": \"created\", \"path\": \"data.items[1].status\", \"type\": \"json_eq\"}, {\"path\": \"data.items[1].remark\", \"type\": \"json_exists\"}], \"body\": null, \"body_type\": \"none\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"GET\", \"notes\": \"列表项复用 OrderView，必须带 status；ascending ID 顺序下先 cancelled 后 created，两个枚举值同时出现。\", \"path\": \"/orders\", \"path_params\": {}, \"query\": {}, \"title\": \"订单列表校验 status 取值与排序\"}, \"confirmation_note\": null, \"coverage\": \"GET /orders 列表项 status 取值：items[0]=cancelled、items[1]=created，并校验 total==2 与 ID 升序\", \"insert_after\": \"order2_get_after_invalid_status\", \"is_prerequisite\": false, \"key\": \"order2_list_status_field\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"OrderPatch.status enum 含 cancelled；200 响应 OrderView.status required 且取值为 cancelled，用作后续转换前置。\", \"case\": {\"assertions\": [{\"expected\": 200, \"type\": \"status_eq\"}, {\"expected\": \"cancelled\", \"path\": \"data.status\", \"type\": \"json_eq\"}, {\"expected\": 2, \"path\": \"data.quantity\", \"type\": \"json_eq\"}], \"body\": {\"status\": \"cancelled\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"为下一条状态回退确认用例准备 cancelled 状态；本用例只用确定合法的枚举值 cancelled。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"将第二个订单置为 cancelled 作为转换前置\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status 合法值 cancelled 在第二个订单上的写入与回显（转换用例前置数据）\", \"insert_after\": \"order2_list_status_field\", \"is_prerequisite\": true, \"key\": \"order2_patch_status_cancelled\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"PATCH /orders/{id} 仅声明 OrderPatch.status enum 与 200/401/404/422 响应码，未描述状态转换约束。\", \"case\": {\"assertions\": [], \"body\": {\"status\": \"created\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"探查项：文档只声明 enum 与 200/401/404/422，未说明状态机；故不写断言，待确认后补。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"cancelled 订单再次提交 status=created\"}, \"confirmation_note\": \"文档未说明转换规则：cancelled 能否 PATCH 回 created？若不允许，预期状态码与 error.code 是什么（未声明 409）？\", \"coverage\": \"cancelled→created 状态回退行为探查（文档未声明，不断言）\", \"insert_after\": \"order2_patch_status_cancelled\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_back_to_created\", \"needs_confirmation\": true, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"DELETE /orders/{id} 响应 204 无响应体；后续删除账号用例 f44cf0f2 需无残留资源。\", \"case\": {\"assertions\": [{\"expected\": 204, \"type\": \"status_eq\"}], \"body\": null, \"body_type\": \"none\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"DELETE\", \"notes\": \"插在删除订单之后、删除账号之前，回收 order2_id，避免账号下残留订单影响清理推演。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"清理第二个订单\"}, \"confirmation_note\": null, \"coverage\": \"DELETE /orders/{id} 清理补测新建的第二个订单，保证删除账号前无残留资源\", \"insert_after\": \"6e6004eb-2f87-4b7e-a93a-755464ebe391\", \"is_prerequisite\": false, \"key\": \"order2_delete_cleanup\", \"needs_confirmation\": false, \"target_case_id\": null}]}",
+          "tool_call_id": "call_00_AGc6bLCSIvdfWkfZv5lj0468",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 16307,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 15744,
+        "output_tokens": 8701,
+        "output_reasoning_tokens": 4802,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 15744,
+          "prompt_cache_miss_tokens": 563,
+          "reasoning_tokens": 4802
+        },
+        "cost": "0.010704564"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-22T09:49:09.199016Z",
+      "request_timestamp": "2026-12-22T09:48:41.350208Z",
+      "duration": "PT27.849204S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-22T09:48:41Z"
+      },
+      "provider_response_id": "fefe84bb-035a-4fc4-a66e-ec62e2d852ef",
+      "finish_reason": "tool_call",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "final_result",
+          "content": "order2_patch_status_null: 锚点不存在或前向引用 order2_patch_status_null",
+          "tool_call_id": "call_00_AGc6bLCSIvdfWkfZv5lj0468",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-22T09:49:09.217756Z",
+          "outcome": "retried",
+          "retry": {
+            "cause": "model_retry",
+            "attempt": 2,
+            "max_retries": 2
+          },
+          "answered_by": null,
+          "part_kind": "tool-return"
+        }
+      ],
+      "timestamp": "2026-12-22T09:49:09.218610Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n长度达到 100 的字符串用 make_string 生成并原样复制。\n含 {{变量}} 的字符串渲染后长度会变，不要用来测长度边界。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-aa1c229c8250467a8e239b9c034bbd80，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "The insert_after for the \"order2_get_after_invalid_status\" case referenced key \"order2_patch_status_null\" which is the key of the null case — that's correct... wait, the null case's key is \"order2_patch_status_null\" and it appears earlier in the batch, so it should be a valid backward reference. Hmm, error says \"锚点不存在或前向引用 order2_patch_status_null\" attributed to... the error prefix is \"order2_patch_status_null:\" — meaning the draft with key order2_patch_status_null has an anchor problem? Its insert_after is \"order2_patch_status_empty_string\" — that's fine and earlier.\n\nHmm, maybe the validation processes drafts and for the null case, insert_after... Actually maybe the issue: the null draft's key equals the insert_after anchor of the following case, and maybe the tool resolves anchors by... Let me reconsider: maybe drafts are processed in some order and duplicate names cause confusion. Simplest fix: rename the null case key to \"order2_patch_status_nil\" and use that as the anchor in the next case. Actually wait — maybe the problem is that keys must be unique and the anchor \"order2_patch_status_null\" collides... no duplicate.\n\nHmm, alternatively the issue could be that the anchor is resolved only against existing DB cases or earlier-created drafts, and the null draft failed to be created for some reason? Whatever — let's rename the null case key to `order2_status_null_patch` and the anchor accordingly.\n\nActually, another suspicion: keys matching some pattern? No. Let's just rename and retry.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "content": "`order2_patch_status_null` 这个 key 似乎存在锚点解析冲突，我把它改名为更明确的 key 后重试。",
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "citations": null,
+          "part_kind": "text"
+        },
+        {
+          "tool_name": "final_result",
+          "args": "{\"summary\": \"补测订单 status 取值：为 OrderStatus enum [\\\"created\\\",\\\"cancelled\\\"] 补充合法值 created 的 PATCH 写入路径、详情与列表响应中的 status 字段校验，并逐项覆盖 OrderPatch.status 的越界取值（enum 外值 shipped、大写 CREATED、空字符串、null 非 nullable，与 remark 的 anyOf string/null 形成对照），同时校验 422 后资源未被修改。第二个订单（新变量 order2_id，不覆盖已有 order_id）在 GET /orders 的 total==1 断言之后创建，并在「删除订单」之后、「删除账号」之前补齐 DELETE 清理用例，保证列表数量断言与账号清理推演不受影响。cancelled→created 的状态回退规则、新建订单默认 status 取值属 OpenAPI 未声明行为，仅记录 confirmation，不做断言。\", \"covered\": [{\"case_id\": \"45e532b4-f566-416e-a61b-971acea97b92\", \"point\": \"PATCH /orders/{id} 写入 OrderStatus 合法值 cancelled，200 响应 data.status 回显 cancelled\"}, {\"case_id\": \"a4afcf13-5481-4a7e-a7e8-14054787f5b9\", \"point\": \"GET /orders/{id} 回读 data.status == cancelled，验证 status 字段在详情响应中存在且持久化\"}], \"drafts\": [{\"action\": \"create\", \"basis\": \"POST /orders 201 响应 OrderView required 含 status，status enum [created,cancelled]。\", \"case\": {\"assertions\": [{\"expected\": 201, \"type\": \"status_eq\"}, {\"path\": \"data.id\", \"type\": \"json_exists\"}, {\"expected\": \"{{account_id}}\", \"path\": \"data.account_id\", \"type\": \"json_eq\"}, {\"expected\": \"pen\", \"path\": \"data.product\", \"type\": \"json_eq\"}, {\"expected\": 2, \"path\": \"data.quantity\", \"type\": \"json_eq\"}, {\"expected\": \"status 补测\", \"path\": \"data.remark\", \"type\": \"json_eq\"}, {\"path\": \"data.status\", \"type\": \"json_exists\"}], \"body\": {\"product\": \"pen\", \"quantity\": 2, \"remark\": \"status 补测\"}, \"body_type\": \"json\", \"extract\": [{\"path\": \"data.id\", \"required\": true, \"var\": \"order2_id\"}], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"POST\", \"notes\": \"在 total==1 断言之后创建，不污染列表数量；抽取新变量 order2_id。status 文档未声明默认值，仅断言存在。\", \"path\": \"/orders\", \"path_params\": {}, \"query\": {}, \"title\": \"为 status 补测创建第二个订单\"}, \"confirmation_note\": null, \"coverage\": \"POST /orders 201 的 OrderView.status 字段存在性，并为 status 枚举补测准备独立资源\", \"insert_after\": \"a4afcf13-5481-4a7e-a7e8-14054787f5b9\", \"is_prerequisite\": false, \"key\": \"order2_create_for_status\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"PATCH OrderPatch.status enum [created,cancelled]，minProperties=1；200 响应 OrderView.status required。\", \"case\": {\"assertions\": [{\"expected\": 200, \"type\": \"status_eq\"}, {\"expected\": \"created\", \"path\": \"data.status\", \"type\": \"json_eq\"}, {\"expected\": 2, \"path\": \"data.quantity\", \"type\": \"json_eq\"}, {\"expected\": \"status 补测\", \"path\": \"data.remark\", \"type\": \"json_eq\"}], \"body\": {\"status\": \"created\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"覆盖 enum 合法值 created 的写入路径（已有用例只覆盖 cancelled）；body 仅含 status 满足 minProperties=1。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"PATCH 写入 OrderStatus 合法值 created\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status enum 合法值 created：200 且 data.status==created，quantity/remark 不被破坏\", \"insert_after\": \"order2_create_for_status\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_created\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"OrderPatch.status enum [created,cancelled]；422 响应 detail 为 ValidationError 数组，元素 required loc。\", \"case\": {\"assertions\": [{\"expected\": 422, \"type\": \"status_eq\"}, {\"path\": \"detail\", \"type\": \"json_exists\"}, {\"path\": \"detail[0].loc\", \"type\": \"json_exists\"}], \"body\": {\"status\": \"shipped\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"enum 越界：shipped 不在 [created, cancelled] 内，属请求体校验失败，应返回 422。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"PATCH status 传入 enum 外取值\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status 枚举外合法字符串取值触发 422 校验错误\", \"insert_after\": \"order2_patch_status_created\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_unknown_value\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"OrderPatch.status enum 为精确字面量匹配，CREATED != created，属相邻越界写法，应 422。\", \"case\": {\"assertions\": [{\"expected\": 422, \"type\": \"status_eq\"}, {\"path\": \"detail\", \"type\": \"json_exists\"}], \"body\": {\"status\": \"CREATED\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"枚举为精确字符串匹配，大写写法与枚举字面量不等，应 422。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"PATCH status 传入大写 CREATED\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status 大小写相邻取值 CREATED 被枚举约束拒绍（422）\", \"insert_after\": \"order2_patch_status_unknown_value\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_wrong_case\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"OrderPatch.status 为 string enum [created,cancelled]，无 minLength；空串由 enum 约束拒绍，422。\", \"case\": {\"assertions\": [{\"expected\": 422, \"type\": \"status_eq\"}, {\"path\": \"detail\", \"type\": \"json_exists\"}], \"body\": {\"status\": \"\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"空字符串不在 enum 内，且 schema 未给 minLength 兼底，靠 enum 约束拒绍。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"PATCH status 传入空字符串\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status 空字符串取值被 enum 约束拒绍（422）\", \"insert_after\": \"order2_patch_status_wrong_case\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_empty_string\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"OrderPatch.status 为 type string enum 无 anyOf null；remark 为 anyOf string/null，可空性相反，null 应 422。\", \"case\": {\"assertions\": [{\"expected\": 422, \"type\": \"status_eq\"}, {\"path\": \"detail\", \"type\": \"json_exists\"}], \"body\": {\"status\": null}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"对照：remark 为 anyOf[string(200),null] 可空；status 仅 type string enum 非 nullable，null 应 422。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"PATCH status 传入 null\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status 非可空（null 越界）被拒 422，与 remark 的 nullable 对照\", \"insert_after\": \"order2_patch_status_empty_string\", \"is_prerequisite\": false, \"key\": \"order2_status_null_patch\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"GET /orders/{id} 200 返回 OrderView required 含 status、quantity、remark；PATCH 422 校验失败不产生副作用。\", \"case\": {\"assertions\": [{\"expected\": 200, \"type\": \"status_eq\"}, {\"expected\": \"{{order2_id}}\", \"path\": \"data.id\", \"type\": \"json_eq\"}, {\"expected\": \"created\", \"path\": \"data.status\", \"type\": \"json_eq\"}, {\"expected\": 2, \"path\": \"data.quantity\", \"type\": \"json_eq\"}, {\"expected\": \"status 补测\", \"path\": \"data.remark\", \"type\": \"json_eq\"}, {\"path\": \"data.created_at\", \"type\": \"json_exists\"}, {\"path\": \"data.updated_at\", \"type\": \"json_exists\"}], \"body\": null, \"body_type\": \"none\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"GET\", \"notes\": \"确认前面 4 条 422 用例未产生副作用：status 仍为合法 created，quantity/remark 未被部分写入。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"非法 status 请求 422 后回读订单\"}, \"confirmation_note\": null, \"coverage\": \"422 校验失败后资源未被修改：详情 data.status 仍为 created，OrderView required 字段齐全\", \"insert_after\": \"order2_status_null_patch\", \"is_prerequisite\": false, \"key\": \"order2_get_after_invalid_status\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"GET /orders 描述 ascending ID order；OrderList.items 为 OrderView 且 required 含 status，故列表需回显两个枚举值。\", \"case\": {\"assertions\": [{\"expected\": 200, \"type\": \"status_eq\"}, {\"expected\": 2, \"path\": \"data.total\", \"type\": \"json_eq\"}, {\"expected\": \"{{order_id}}\", \"path\": \"data.items[0].id\", \"type\": \"json_eq\"}, {\"expected\": \"cancelled\", \"path\": \"data.items[0].status\", \"type\": \"json_eq\"}, {\"expected\": \"{{order2_id}}\", \"path\": \"data.items[1].id\", \"type\": \"json_eq\"}, {\"expected\": \"created\", \"path\": \"data.items[1].status\", \"type\": \"json_eq\"}, {\"path\": \"data.items[1].remark\", \"type\": \"json_exists\"}], \"body\": null, \"body_type\": \"none\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"GET\", \"notes\": \"列表项复用 OrderView，必须带 status；ascending ID 顺序下先 cancelled 后 created，两个枚举值同时出现。\", \"path\": \"/orders\", \"path_params\": {}, \"query\": {}, \"title\": \"订单列表校验 status 取值与排序\"}, \"confirmation_note\": null, \"coverage\": \"GET /orders 列表项 status 取值：items[0]=cancelled、items[1]=created，并校验 total==2 与 ID 升序\", \"insert_after\": \"order2_get_after_invalid_status\", \"is_prerequisite\": false, \"key\": \"order2_list_status_field\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"OrderPatch.status enum 含 cancelled；200 响应 OrderView.status required 且取值为 cancelled，用作后续转换前置。\", \"case\": {\"assertions\": [{\"expected\": 200, \"type\": \"status_eq\"}, {\"expected\": \"cancelled\", \"path\": \"data.status\", \"type\": \"json_eq\"}, {\"expected\": 2, \"path\": \"data.quantity\", \"type\": \"json_eq\"}], \"body\": {\"status\": \"cancelled\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"为下一条状态回退确认用例准备 cancelled 状态；本用例只用确定合法的枚举值 cancelled。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"将第二个订单置为 cancelled 作为转换前置\"}, \"confirmation_note\": null, \"coverage\": \"OrderPatch.status 合法值 cancelled 在第二个订单上的写入与回显（转换用例前置数据）\", \"insert_after\": \"order2_list_status_field\", \"is_prerequisite\": true, \"key\": \"order2_patch_status_cancelled\", \"needs_confirmation\": false, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"PATCH /orders/{id} 仅声明 OrderPatch.status enum 与 200/401/404/422 响应码，未描述状态转换约束。\", \"case\": {\"assertions\": [], \"body\": {\"status\": \"created\"}, \"body_type\": \"json\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"PATCH\", \"notes\": \"探查项：文档只声明 enum 与 200/401/404/422，未说明状态机；故不写断言，待确认后补。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"cancelled 订单再次提交 status=created\"}, \"confirmation_note\": \"文档未说明转换规则：cancelled 能否 PATCH 回 created？若不允许，预期状态码与 error.code 是什么（未声明 409）？\", \"coverage\": \"cancelled→created 状态回退行为探查（文档未声明，不断言）\", \"insert_after\": \"order2_patch_status_cancelled\", \"is_prerequisite\": false, \"key\": \"order2_patch_status_back_to_created\", \"needs_confirmation\": true, \"target_case_id\": null}, {\"action\": \"create\", \"basis\": \"DELETE /orders/{id} 响应 204 无响应体；后续删除账号用例 f44cf0f2 需无残留资源。\", \"case\": {\"assertions\": [{\"expected\": 204, \"type\": \"status_eq\"}], \"body\": null, \"body_type\": \"none\", \"extract\": [], \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"id\": null, \"method\": \"DELETE\", \"notes\": \"插在删除订单之后、删除账号之前，回收 order2_id，避免账号下残留订单影响清理推演。\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order2_id}}\"}, \"query\": {}, \"title\": \"清理第二个订单\"}, \"confirmation_note\": null, \"coverage\": \"DELETE /orders/{id} 清理补测新建的第二个订单，保证删除账号前无残留资源\", \"insert_after\": \"6e6004eb-2f87-4b7e-a93a-755464ebe391\", \"is_prerequisite\": false, \"key\": \"order2_delete_cleanup\", \"needs_confirmation\": false, \"target_case_id\": null}]}",
+          "tool_call_id": "call_00_1IIiVA9aJa33VMI1dfgb2433",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 25045,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 24832,
+        "output_tokens": 4247,
+        "output_reasoning_tokens": 348,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 24832,
+          "prompt_cache_miss_tokens": 213,
+          "reasoning_tokens": 348
+        },
+        "cost": "0.005309292"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-22T09:49:20.648457Z",
+      "request_timestamp": "2026-12-22T09:49:09.224944Z",
+      "duration": "PT11.424009S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-22T09:49:09Z"
+      },
+      "provider_response_id": "96c4ecbf-07a3-44ba-bc86-a6a10669c28d",
+      "finish_reason": "tool_call",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "final_result",
+          "content": "Final result processed.",
+          "tool_call_id": "call_00_1IIiVA9aJa33VMI1dfgb2433",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-22T09:49:20.666306Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return"
+        }
+      ],
+      "timestamp": "2026-12-22T09:49:20.666433Z",
+      "instructions": null,
+      "kind": "request",
+      "run_id": "01a29d26-78bd-7225-aa06-d6c40af7752a",
+      "conversation_id": "01a29d26-78bd-7225-aa06-d6c5e0ee2670",
+      "metadata": null,
+      "state": "complete"
+    }
+  ],
+  "usage": {
+    "input_tokens": 62697,
+    "cache_write_tokens": 0,
+    "cache_write_1h_tokens": 0,
+    "cache_read_tokens": 57088,
+    "output_tokens": 22328,
+    "output_reasoning_tokens": 9599,
+    "input_audio_tokens": 0,
+    "cache_audio_read_tokens": 0,
+    "output_audio_tokens": 0,
+    "audio_seconds": 0.0,
+    "details": {
+      "prompt_cache_hit_tokens": 57088,
+      "prompt_cache_miss_tokens": 5609,
+      "reasoning_tokens": 9599
+    },
+    "cost": "0.028818828",
+    "requests": 6,
+    "tool_calls": 6
+  }
+}
