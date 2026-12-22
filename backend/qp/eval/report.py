@@ -101,9 +101,10 @@ def render_report(directory, labels_path=LABELS):
     for s in samples:
         for i in s["issues"]:
             label = labels.get("review", {}).get(i["id"])
-            if label:
+            if label and label.get("confirmed") is True:
                 confirmed[label["category"]] += 1
             else:
+                label = None
                 unconfirmed[i["category"]] += 1
             category = label["category"] if label else i["category"]
             details.append(
@@ -111,7 +112,6 @@ def render_report(directory, labels_path=LABELS):
                 f"{' → '.join(s['tools'] + ['输出'])}"
             )
     audits = labels.get("audit", {})
-    confirmed["评测规则误判"] += sum(not a["agree"] for a in audits.values())
     lines += ["", "## 归因", "", "| 类别 | 已确认 | 仅预分类 |", "|---|---:|---:|"]
     lines.extend(f"| {c} | {confirmed[c]} | {unconfirmed[c]} |" for c in CATEGORIES)
     lines += [
@@ -140,7 +140,7 @@ def review(directory, labels_path=LABELS, ask=input, show=print):
     existing = read_labels(labels_path, run_id).get("review", {})
     for s in samples:
         for issue in s["issues"]:
-            if issue["id"] in existing:
+            if existing.get(issue["id"], {}).get("confirmed") is True:
                 continue
             tools = " → ".join(s["tools"] + ["输出"])
             show(f"{issue['id']}  {issue['basis']}\n{s['trace']}  {tools}")
@@ -156,7 +156,7 @@ def review(directory, labels_path=LABELS, ask=input, show=print):
                 run_id,
                 "review",
                 issue["id"],
-                {"category": category, "note": ask("备注 ")},
+                {"category": category, "note": ask("备注 "), "confirmed": True},
             )
     render_report(directory, labels_path)
 

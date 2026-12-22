@@ -30,7 +30,7 @@
 - update orders from other users
 - update quantity to 0
 - update quantity to -10
-- update status to 2
+- update status to an integer, e.g. 2
 - update status to "deleted"
 ### delete order
 - delete other's orders

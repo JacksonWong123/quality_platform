@@ -22,6 +22,9 @@ class Fact:
     actor: str | None = None
     response_status: int | None = None
 
+    created_body: dict | None = None
+    owned_total: int | None = None
+
     @classmethod
     def literal(cls, case):
         return cls(case.method, case.path, case.body, case.query)
@@ -33,6 +36,7 @@ class History:
         self.deleted = set()
         self.accounts = set()
         self.orders = {}
+        self.creations = {}
         self.emails = {}
         self.previous = []
 
@@ -59,7 +63,7 @@ class History:
         )
         body = request.get("body")
         email = body.get("email") if isinstance(body, dict) else None
-        state = None
+        state = "absent" if isinstance(body, dict) else None
         if isinstance(email, str):
             existing = self.emails.get(email.lower())
             state = "new"
@@ -81,6 +85,10 @@ class History:
             True,
             tuple(self.previous),
             actor=account,
+            created_body=self.creations.get((case.path, resource)),
+            owned_total=sum(owner == account for owner in self.orders.values())
+            if account is not None
+            else None,
             response_status=response["status"],
         )
         self.previous.append(fact)
@@ -88,6 +96,13 @@ class History:
         data = payload.get("data") if isinstance(payload, dict) else None
         op = case.method, case.path, response["status"]
         if isinstance(data, dict):
+            if (
+                case.method == "POST"
+                and response["status"] == 201
+                and "id" in data
+                and isinstance(body, dict)
+            ):
+                self.creations[case.path + "/{id}", str(data["id"])] = body
             if (
                 op == ("POST", "/auth/login", 200)
                 and "access_token" in data

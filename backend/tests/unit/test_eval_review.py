@@ -22,7 +22,7 @@ def result_dir(path, hit):
             "reference_failures": [],
         },
     )
-    issue = {"id": "t-r1/miss/p", "basis": "minimum=1", "category": "未遵循上下文"}
+    issue = {"event": "miss", "id": "t-r1/miss/p", "basis": "minimum=1", "category": "未遵循上下文"}
     write_lines(
         path / "samples.jsonl",
         [

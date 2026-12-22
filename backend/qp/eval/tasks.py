@@ -111,30 +111,72 @@ class RequestPattern(Model):
         return value
 
 
-class Covered(Model):
+class Scenario(Model):
     id: str = Field(pattern=r"^[a-z0-9-]+$")
     request: RequestPattern
+
+
+class Covered(Scenario):
+    status: int | None = Field(default=None, ge=100, le=599)
 
 
 class Expect(Model):
     status: int = Field(ge=100, le=599)
     json_paths: dict[str, JsonValue] = Field(default_factory=dict, alias="json")
 
+    @field_validator("json_paths")
+    @classmethod
+    def validate_expectations(cls, paths):
+        for path, spec in paths.items():
+            if not isinstance(spec, dict):
+                continue
+            if len(spec) == 1:
+                op, arg = next(iter(spec.items()))
+                if (
+                    op in {"$request_body", "$created_body", "$after_body"}
+                    and isinstance(arg, str)
+                    and arg.strip()
+                ):
+                    continue
+                if op == "$owned_total" and arg is True:
+                    continue
+            try:
+                validate_pattern(spec)
+            except ValueError as exc:
+                raise ValueError(f"{path}: {exc}") from exc
+        return paths
 
-class Point(Covered):
+
+class AllowRule(Model):
+    type: RuleType
+    path: str = Field(pattern=r"\S")
+
+    def permits(self, rule):
+        path = getattr(rule, "path", None)
+        return (
+            rule.type == self.type
+            and isinstance(path, str)
+            and (path == self.path or path.startswith((f"{self.path}.", f"{self.path}[")))
+        )
+
+
+class Point(Scenario):
     kind: Kind
     basis: str = Field(min_length=1)
     expect: Expect | None = None
-    allow: list[RuleType] = Field(default_factory=list)
+    allow: list[RuleType | AllowRule] = Field(default_factory=list)
     action: Literal["create", "update"] | None = None
 
     @model_validator(mode="after")
     def check_expect(self):
         if (self.kind == "unspecified") != (self.expect is None):
             raise ValueError("unspecified points omit expect; other points require it")
-        if "status_eq" in self.allow:
+        if any(getattr(a, "type", a) == "status_eq" for a in self.allow):
             raise ValueError("unspecified points cannot allow a status assertion")
         return self
+
+    def allows(self, rule):
+        return any(a == rule.type if isinstance(a, str) else a.permits(rule) for a in self.allow)
 
 
 class EvalTask(Model):

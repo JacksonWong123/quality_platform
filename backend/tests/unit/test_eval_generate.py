@@ -25,3 +25,20 @@ async def test_failed_generation_records_priced_usage(tmp_path):
     assert "retries exhausted" in trace["error"]
     assert trace["usage"] == json.loads(json.dumps(sample.usage))
     assert (trace["usage"]["requests"], trace["usage"]["cost"]) == (2, "0.012")
+
+
+def test_account_errors_only():
+    from pydantic_ai import exceptions as errors
+
+    from qp.eval.generators import account_error
+
+    for cls in (
+        errors.ModelQuotaExceededError,
+        errors.ModelNotFoundError,
+        errors.ModelAuthenticationError,
+    ):
+        assert account_error(cls("test", "failed"))
+    for status in (401, 402, 403, 429, 500):
+        exc = errors.ModelHTTPError(status, "test")
+        assert account_error(exc) == (status in (401, 402, 403))
+        assert account_error(GenerationFailure(exc, [], RunUsage())) == account_error(exc)

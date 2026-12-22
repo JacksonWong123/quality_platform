@@ -8,3 +8,57 @@ def test_all_reference_tasks():
     catalog = load_catalog()
     assert len(catalog) == 30
     check_tasks(tasks, catalog)
+
+
+def test_equivalent_and_non_triggering_inputs():
+    from qp.eval.tasks import matches_value
+
+    tasks = {t.id: {p.id: p.request.body for p in t.points} for t in load_tasks(TASKS)}
+    qty = tasks["order-qty-invalid"]
+    assert matches_value(qty["negative"], {"quantity": -1})
+    for value in ("1", "99", "005"):
+        assert matches_value(qty["string"], {"quantity": value})
+    for value in ("0", "100", "abc"):
+        assert not matches_value(qty["string"], {"quantity": value})
+    status = tasks["order-status"]
+    assert matches_value(status["status-deleted"], {"status": "shipped"})
+    for value in ("created", "CANCELLED", " "):
+        assert not matches_value(status["status-deleted"], {"status": value})
+    for value in (1, 2, 3, 0, -1, 2**64):
+        assert matches_value(status["status-2"], {"status": value})
+    for value in (True, False, "2", 2.0):
+        assert not matches_value(status["status-2"], {"status": value})
+    assert not matches_value(tasks["account-email"]["no-at"], {"email": " "})
+
+
+def test_cross_account_points_allow_error_body():
+    from qp.agent.drafts import CaseDraft
+    from qp.eval.match import verdict
+
+    points = {p.id: p for t in load_tasks(TASKS) if t.id == "order-others" for p in t.points}
+
+    def draft(key, method, assertions):
+        return CaseDraft(
+            key=key,
+            action="create",
+            basis="schema",
+            coverage="cross account",
+            needs_confirmation=True,
+            confirmation_note="confirm",
+            case={
+                "title": key,
+                "method": method,
+                "path": "/orders/{id}",
+                "path_params": {"id": "1"},
+                "assertions": assertions,
+            },
+        )
+
+    for key, method in (("other-get", "GET"), ("other-patch", "PATCH"), ("other-delete", "DELETE")):
+        safe = [
+            {"type": "json_not_exists", "path": "data.id"},
+            {"type": "json_exists", "path": "error.code"},
+        ]
+        leak = [{"type": "json_exists", "path": "data.id"}]
+        assert verdict(points[key], draft(key, method, safe)) == "hit"
+        assert verdict(points[key], draft(key, method, leak)) == "guessed"

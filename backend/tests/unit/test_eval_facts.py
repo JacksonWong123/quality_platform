@@ -44,3 +44,15 @@ def test_deleted_order_cannot_match_an_owned_live_order():
         )
         is False
     )
+
+
+def test_absent_email_is_known():
+    from qp.eval.match import request_matches
+    from qp.eval.tasks import RequestPattern
+
+    case = CaseSpec(title="register", method="POST", path="/accounts")
+    pattern = RequestPattern(method="POST", path="/accounts", email_state="case_variant")
+    for body in ({}, {"email": None}, {"email": 1}):
+        fact = History().observe(case, {"headers": {}, "body": body}, {"status": 422})
+        assert fact.email_state == "absent"
+        assert request_matches(pattern, fact) is False

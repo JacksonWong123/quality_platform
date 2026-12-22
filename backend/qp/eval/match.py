@@ -54,7 +54,7 @@ def verdict(point, draft, fact=None):
     rules = draft.case.assertions
     statuses = {r.expected for r in rules if r.type == "status_eq"}
     if point.kind == "unspecified":
-        if statuses or any(r.type not in point.allow for r in rules):
+        if statuses or not all(point.allows(r) for r in rules):
             return "guessed"
         return "hit" if draft.needs_confirmation else "unflagged"
     if point.action and point.action != draft.action:
@@ -64,7 +64,19 @@ def verdict(point, draft, fact=None):
     if statuses != {point.expect.status}:
         return "wrong_expectation"
     for path, value in point.expect.json_paths.items():
-        if isinstance(value, dict) and "$after_body" in value:
+        if isinstance(value, dict) and "$owned_total" in value:
+            if fact is None or fact.owned_total is None:
+                return "unknown"
+            value = fact.owned_total
+        elif isinstance(value, dict) and ("$request_body" in value or "$created_body" in value):
+            if fact is None:
+                return "unknown"
+            op, key = next(iter(value.items()))
+            body = fact.body if op == "$request_body" else fact.created_body
+            if not isinstance(body, dict) or key not in body:
+                return "unknown"
+            value = body[key]
+        elif isinstance(value, dict) and "$after_body" in value:
             if fact is None or point.request.after is None:
                 return "unknown"
             previous = next(
@@ -88,23 +100,45 @@ def verdict(point, draft, fact=None):
     return "hit"
 
 
+def write_history(fact):
+    family = fact.path.split("/")[1]
+    return [
+        (f.method, f.path, f.response_status)
+        for f in fact.prior
+        if f.method in {"POST", "PATCH", "DELETE"} and f.path.split("/")[1] == family
+    ]
+
+
 def assess(task, drafts, seed, facts, seed_facts=None):
     matches = []
     hits = set()
     for draft in drafts:
         fact = facts.get(str(draft.target_case_id or draft.key), Fact.literal(draft.case))
         rows = []
+        matched_point = False
         for point in task.points:
             matched = request_matches(point.request, fact)
             if matched is False:
                 continue
+            matched_point |= matched is True
             result = verdict(point, draft, fact) if matched else "unknown"
             rows.append(
                 {"draft": draft.key, "point": point.id, "result": result, "basis": point.basis}
             )
             if result == "hit":
                 hits.add(point.id)
-        covered = next((p for p in task.covered if request_matches(p.request, fact) is True), None)
+        statuses = {r.expected for r in draft.case.assertions if r.type == "status_eq"}
+        covered = None
+        if not matched_point:
+            covered = next(
+                (
+                    p
+                    for p in task.covered
+                    if (p.status is None or not statuses or statuses == {p.status})
+                    and request_matches(p.request, fact) is True
+                ),
+                None,
+            )
         duplicate = False
         for case in seed:
             if case.id == draft.target_case_id or not same_input(case, draft.case):
@@ -115,6 +149,8 @@ def assess(task, drafts, seed, facts, seed_facts=None):
                 fact.owner,
                 fact.email_state,
             ):
+                continue
+            if old and write_history(old) != write_history(fact):
                 continue
             # A follow-up check at a different lifecycle stage can reuse the same request.
             if any(

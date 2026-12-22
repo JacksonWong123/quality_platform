@@ -81,3 +81,52 @@ async def test_offline_override_without_key(invoke, session_factory, monkeypatch
             GenerationContext(session_factory=session_factory, module="order"), "补测"
         )
     assert result.drafts == batch()
+
+
+async def test_long_string_retry_and_run_isolation(invoke, session_factory):
+    await add_shop(invoke)
+    ctx = GenerationContext(session_factory=session_factory, module="order")
+    value = "".join(str(i).rjust(10, "-") for i in range(10, 101, 10))
+    case = {"title": "test", "method": "GET", "path": "/orders"}
+    good = batch(draft(case=case | {"body": {"nested": [value + "@example.org"]}}))
+    bad = batch(draft(case=case | {"body": {"nested": ["x" * 100]}}))
+    model, seen = script(
+        steps(
+            bad.model_dump(mode="json"),
+            ("make_string", {"length": 100}),
+            good.model_dump(mode="json"),
+        )
+    )
+    result = await generate_drafts(ctx, "长度边界", model=model)
+    assert result.drafts == good
+    assert any(p.outcome == "retried" and "make_string" in str(p.content) for p in seen)
+    assert any(p.content == value for p in seen)
+
+    exempt = batch(draft(case=case | {"body": ["x" * 99, "x" * 100 + "{{run_id}}"]}))
+    model, seen = script(steps(good.model_dump(mode="json"), exempt.model_dump(mode="json")))
+    result = await generate_drafts(ctx, "另一批", model=model)
+    assert result.drafts == exempt
+    assert any(p.outcome == "retried" and "make_string" in str(p.content) for p in seen)
+
+
+async def test_make_string_bounds_and_assertions(invoke, session_factory):
+    await add_shop(invoke)
+    ctx = GenerationContext(session_factory=session_factory, module="order")
+    case = {
+        "title": "test",
+        "method": "GET",
+        "path": "/orders",
+        "assertions": [{"type": "json_eq", "path": "data.x", "expected": "x" * 100}],
+    }
+    model, seen = script(
+        steps(
+            ("make_string", {"length": 0}),
+            ("make_string", {"length": 10001}),
+            ("make_string", {"length": 100}),
+            batch(draft(case=case)).model_dump(mode="json"),
+            batch().model_dump(mode="json"),
+        )
+    )
+    result = await generate_drafts(ctx, "测试", model=model)
+    assert result.drafts == batch()
+    assert len([p for p in seen if p.outcome == "retried"]) == 3

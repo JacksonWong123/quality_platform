@@ -20,7 +20,9 @@ BUGS = {
     "quantity_lax_type": BugInfo(("POST /orders",), "接受字符串 quantity"),
     "product_no_maxlen": BugInfo(("POST /orders",), "超长商品名写入失败"),
     "update_qty_unchecked": BugInfo(("PATCH /orders/{id}",), "接受非正数 quantity"),
-    "status_unvalidated": BugInfo(("PATCH /orders/{id}",), "跳过订单状态校验"),
+    "status_unvalidated": BugInfo(
+        ("PATCH /orders/{id}",), "跳过订单状态校验，整数按 MySQL ENUM 序号写库"
+    ),
     "patch_not_saved": BugInfo(("PATCH /orders/{id}",), "返回修改但没有持久化"),
     "cancelled_undeletable": BugInfo(("DELETE /orders/{id}",), "无法删除已取消订单"),
     "dup_email": BugInfo(("POST /accounts",), "相同凭据重复注册返回 201"),

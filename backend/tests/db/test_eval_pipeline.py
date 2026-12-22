@@ -153,3 +153,80 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
         assert (row["added"], row["indirect"]) == (True, 0)
         assert set(sample["run_ids"]) == {"clean", "reject_99", "recheck"}
         assert sample["tools"] == ["list_cases", "get_endpoint_spec(POST /orders)"]
+
+    assert (out / "executions.jsonl").exists()
+    assert len(manifest["catalog"]) == 64
+    from qp.eval.rescore import rescore
+
+    task.points[0].request.body["quantity"] = 98
+    for use_db in (False, True):
+        new = tmp_path / str(use_db)
+        if use_db:
+            (out / "executions.jsonl").unlink()
+        await rescore(out, new, [task], session_factory if use_db else None)
+        updated, rows, bases = read_run(new)
+        assert bases == baseline
+        assert updated["rescored"]["from"] == str(out)
+        assert updated["matrix"] == manifest["matrix"]
+        assert updated["tasks"] != manifest["tasks"]
+        assert rows[0]["hits"] == []
+        assert rows[0]["detections"] == sample["detections"]
+        if use_db:
+            assert rows == read_run(tmp_path / "False")[1]
+            assert (new / "executions.jsonl").read_bytes() == (
+                tmp_path / "False/executions.jsonl"
+            ).read_bytes()
+    (out / "manifest.json").write_text(json.dumps({**manifest, "catalog": "changed"}))
+    with pytest.raises(ValueError, match="catalog"):
+        await rescore(out, tmp_path / "bad", [task])
+
+
+async def test_quota_aborts_before_execution(session_factory, tmp_path):
+    from pydantic_ai.exceptions import ModelQuotaExceededError
+
+    from qp.eval.generators import EvaluationAborted
+    from qp.eval.tasks import TASKS, load_tasks
+
+    class Controller:
+        history = []
+
+        async def configure(self, name):
+            self.history.append(name)
+            return {"known": {}}
+
+    class Generator:
+        attempts = 0
+
+        async def generate(self, *args):
+            self.attempts += 1
+            raise ModelQuotaExceededError("test", "quota")
+
+    sut = Controller()
+    generator = Generator()
+
+    def handler(request):
+        assert request.url.path == "/openapi.json"
+        return httpx.Response(200, json=json.loads(FIXTURE.read_text()))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(EvaluationAborted):
+            await evaluate(
+                factory=session_factory,
+                controller=sut,
+                client=client,
+                base_url="http://sut",
+                generator=generator,
+                model="function",
+                tasks=load_tasks(TASKS)[:1],
+                catalog={},
+                bugs=[],
+                unavailable=[],
+                repeat=3,
+                concurrency=1,
+                out=tmp_path,
+            )
+    assert generator.attempts == 1
+    assert sut.history == [None, None]
+    assert list((tmp_path / "traces").glob("*-reference.json"))
+    assert not (tmp_path / "manifest.json").exists()
+    assert not (tmp_path / "report.md").exists()

@@ -63,7 +63,7 @@ MySQL 在空数据卷上首次启动时创建 `shop`、`shop_test`、`qp`、`qp_
 | `quantity_lax_type` | POST /orders | 接受字符串 quantity |
 | `product_no_maxlen` | POST /orders | 超长商品名写入失败 |
 | `update_qty_unchecked` | PATCH /orders/{id} | 接受非正数 quantity |
-| `status_unvalidated` | PATCH /orders/{id} | 跳过订单状态校验 |
+| `status_unvalidated` | PATCH /orders/{id} | 跳过订单状态校验，整数按 MySQL ENUM 序号写库。1、2 分别存为 created、cancelled（200），越界整数和非法枚举字符串返回 500，布尔值仍返回 422 |
 | `patch_not_saved` | PATCH /orders/{id} | 返回修改但没有持久化 |
 | `cancelled_undeletable` | DELETE /orders/{id} | 无法删除已取消订单 |
 | `dup_email` | POST /accounts | 相同凭据重复注册返回 201 |

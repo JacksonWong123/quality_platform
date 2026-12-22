@@ -36,3 +36,48 @@ def test_ambiguous_and_missing_titles():
     for cases in ([*seed, anchor], [c for c in seed if c != anchor]):
         with pytest.raises(ValueError, match="anchor"):
             task.reference_set(cases)
+
+
+def test_covered_status_range():
+    from qp.eval.tasks import Covered
+
+    with pytest.raises(ValueError, match="status"):
+        Covered(id="x", request={"method": "GET", "path": "/orders"}, status=600)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"$request_body": ""},
+        {"$created_body": 3},
+        {"$owned_total": 1},
+        {"$typo": True},
+        {"$owned_total": True, "x": 1},
+    ],
+)
+def test_bad_expectation(spec):
+    from qp.eval.tasks import Expect
+
+    with pytest.raises(ValueError, match="data.n"):
+        Expect(status=200, json={"data.n": spec})
+
+
+@pytest.mark.parametrize(
+    "allow",
+    [
+        [{"type": "status_eq", "path": "status"}],
+        [{"type": "json_exists", "path": ""}],
+        [{"type": "json_exists", "path": " "}],
+    ],
+)
+def test_bad_allow(allow):
+    from qp.eval.tasks import Point
+
+    with pytest.raises(ValueError):
+        Point(
+            id="p",
+            request={"method": "GET", "path": "/orders"},
+            kind="unspecified",
+            basis="x",
+            allow=allow,
+        )

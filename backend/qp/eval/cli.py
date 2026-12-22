@@ -135,3 +135,36 @@ def audit_command(directory: Path, n: Positive = 20, seed: int = 0):
 @app.command("compare")
 def compare_command(a: Path, b: Path):
     typer.echo(invoke(compare, a, b))
+
+
+@app.command("rescore")
+def rescore_command(directory: Path, out: Annotated[Path, typer.Option()], tasks: Path = TASKS):
+    from qp.eval.rescore import rescore
+
+    definitions, _ = invoke(checked, tasks)
+    invoke(asyncio.run, rescore(directory, out, definitions))
+    typer.echo(str(out / "report.md"))
+
+
+labels_app = typer.Typer(no_args_is_help=True)
+app.add_typer(labels_app, name="labels")
+
+
+@labels_app.command("export")
+def labels_export(
+    directory: Path,
+    out: Annotated[Path, typer.Option()],
+    merge: Annotated[Path | None, typer.Option(help="沿用这份 review.yaml 里的类别和备注")] = None,
+    tasks: Path = TASKS,
+):
+    from qp.eval.labels import export_labels
+
+    count = invoke(export_labels, directory, out, tasks=tasks, merge=merge)
+    typer.echo(f"导出 {count} 条待确认归因")
+
+
+@labels_app.command("import")
+def labels_import(directory: Path, file: Path):
+    from qp.eval.labels import import_labels
+
+    typer.echo(f"导入 {invoke(import_labels, directory, file)} 条已确认归因")

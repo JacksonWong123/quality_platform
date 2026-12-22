@@ -13,12 +13,18 @@ from qp.agent.drafts import apply_drafts
 from qp.engine.runner import run
 from qp.eval.attribution import issues_for, tool_sequence
 from qp.eval.catalog import scope, verify_catalog
+from qp.eval.executions import RunRecord, catalog_hash
 from qp.eval.facts import execution_facts
-from qp.eval.generators import GenerationFailure, ReferenceGenerator
+from qp.eval.generators import (
+    EvaluationAborted,
+    GenerationFailure,
+    ReferenceGenerator,
+    account_error,
+)
 from qp.eval.match import assess
 from qp.eval.metrics import draft_metrics, matrix, split_detections, unrepeatable
 from qp.eval.results import write_json, write_lines
-from qp.eval.sut import ComposeSut
+from qp.eval.sut import ComposeSut, reset_database
 from qp.eval.tasks import ROOT
 from qp.eval.workspace import Workspace, create_workspace
 
@@ -41,6 +47,7 @@ class Sample:
     error_stage: str | None = None
     generation_seconds: float = 0.0
     execution_seconds: float = 0.0
+    records: list[RunRecord] = field(default_factory=list)
     run_ids: dict = field(default_factory=dict)
     clean_errors: dict = field(default_factory=dict)
     clean: dict = field(default_factory=dict)
@@ -62,6 +69,7 @@ class Sample:
 async def generate(sample, factory, generator, out):
     start = perf_counter()
     trace = {}
+    abort = None
     stage = "generation_error"
     try:
         result = await generator.generate(factory, sample.task, sample.workspace)
@@ -74,6 +82,8 @@ async def generate(sample, factory, generator, out):
             saved = await apply_drafts(session, sample.workspace.module_id, result.drafts)
         sample.ids = {d.key: str(d.target_case_id or saved.created[d.key]) for d in sample.drafts}
     except Exception as exc:
+        if account_error(exc):
+            abort = exc
         sample.error = f"{type(exc).__name__}: {exc}"
         sample.error_stage = stage
         trace["error"] = sample.error
@@ -83,6 +93,8 @@ async def generate(sample, factory, generator, out):
             sample.tools = tool_sequence(exc.messages)
     sample.generation_seconds = perf_counter() - start
     write_json(out / "traces" / f"{sample.id}.json", trace)
+    if abort is not None:
+        raise EvaluationAborted(sample.error) from abort
 
 
 def failures(results):
@@ -112,6 +124,8 @@ async def execute(sample, factory, client, base_url, key):
     sample.execution_seconds += perf_counter() - started
     sample.run_ids[key] = summary.id
     sample.runs[key] = {r.case_id: r.status for r in summary.results}
+    if key in (CLEAN, RECHECK):
+        sample.records.append(RunRecord.capture(summary.id, summary.results))
     if key == CLEAN:
         sample.clean_errors = failures(summary.results)
         sample.clean = sample.runs[key]
@@ -228,6 +242,8 @@ async def evaluate(
     if any(out.iterdir()):
         raise ValueError(f"result directory must be empty: {out}")
     (out / "traces").mkdir()
+    if isinstance(controller, ComposeSut):
+        await reset_database(controller.database_url)
     try:
         health = await controller.configure(None)
         verify_catalog(catalog, health)
@@ -235,12 +251,23 @@ async def evaluate(
         response.raise_for_status()
         document = response.json()
 
+        aborted = False
+
         async def prepare(pair):
+            nonlocal aborted
+            if aborted:
+                return
             task, k = pair
             ws = await create_workspace(factory, task, document, base_url)
             sample = Sample(task, k, ws)
-            if k:
-                await generate(sample, factory, ReferenceGenerator() if k < 0 else generator, out)
+            if k and not aborted:
+                try:
+                    await generate(
+                        sample, factory, ReferenceGenerator() if k < 0 else generator, out
+                    )
+                except EvaluationAborted:
+                    aborted = True
+                    raise
             return sample
 
         first = 0 if model == "reference" else -1
@@ -281,6 +308,34 @@ async def evaluate(
     references = [analyze(s, by_task[s.task.id]) for s in work if s.repeat < 0]
     if references:
         write_lines(out / "reference.jsonl", references)
+    failed = reference_failures(samples, baselines, bugs)
+    write_lines(out / "executions.jsonl", (r.model_dump() for s in work for r in s.records))
+    manifest = {
+        "id": run_id,
+        "model": model,
+        "repeat": repeat,
+        "git_sha": revision.stdout.strip(),
+        "catalog": catalog_hash(),
+        "tasks": {t.id: task_hash(t) for t in tasks},
+        "bugs": bugs,
+        "unavailable": unavailable,
+        "reference_failures": failed if model == "reference" else [],
+        "duration_seconds": perf_counter() - started,
+        "usage": {
+            key: sum(s["usage"].get(key, 0) for s in samples)
+            for key in ("requests", "input_tokens", "output_tokens")
+        },
+        "matrix": matrix(bugs, samples, baselines, model, references),
+        "notes": {bug: catalog[bug].note for bug in bugs if catalog[bug].note},
+    }
+    write_lines(out / "samples.jsonl", samples)
+    write_lines(out / "baseline.jsonl", baselines)
+    write_json(out / "manifest.json", manifest)
+    render_report(out)
+    return int(model == "reference" and bool(failed or unavailable))
+
+
+def reference_failures(samples, baselines, bugs):
     failed = []
     for row in samples:
         if (
@@ -300,25 +355,4 @@ async def evaluate(
             failed.append(base["task"] + "/seed")
         if base["unrepeatable"]:
             failed.append(base["task"] + "/seed-unrepeatable")
-    manifest = {
-        "id": run_id,
-        "model": model,
-        "repeat": repeat,
-        "git_sha": revision.stdout.strip(),
-        "tasks": {t.id: task_hash(t) for t in tasks},
-        "bugs": bugs,
-        "unavailable": unavailable,
-        "reference_failures": failed if model == "reference" else [],
-        "duration_seconds": perf_counter() - started,
-        "usage": {
-            key: sum(s["usage"].get(key, 0) for s in samples)
-            for key in ("requests", "input_tokens", "output_tokens")
-        },
-        "matrix": matrix(bugs, samples, baselines, model, references),
-        "notes": {bug: catalog[bug].note for bug in bugs if catalog[bug].note},
-    }
-    write_lines(out / "samples.jsonl", samples)
-    write_lines(out / "baseline.jsonl", baselines)
-    write_json(out / "manifest.json", manifest)
-    render_report(out)
-    return int(model == "reference" and bool(failed or unavailable))
+    return failed
