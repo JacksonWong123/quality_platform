@@ -184,3 +184,15 @@ def test_compare_marks_pending_audit(tmp_path):
     save_label(labels, "a", "audit", "k", {"agree": True, "by": "张三"})
     text = compare(a, b, labels)
     assert "注意：B 的可信度为「待人工抽查」" in text and "注意：A" not in text
+
+
+def test_compare_drops_switches_stale_on_either_side(tmp_path):
+    a = result_dir(tmp_path / "a", True)
+    b = result_dir(tmp_path / "b", True)
+    row = {"seed": False, "hits": 1, "added_hits": 1, "repeats": 1, "reference": 1}
+    matrix = {"kept": row | {"off_target": []}, "redefined": row | {"off_target": []}}
+    edit_manifest(a, matrix=matrix, stale_bugs=["redefined"])
+    edit_manifest(b, matrix=matrix)
+    text = compare(a, b, tmp_path / "labels.yaml")
+    assert "草稿新增检出：1/1 (100.0%) → 1/1 (100.0%)" in text
+    assert "| redefined（已失效，不参与对比） |" in text

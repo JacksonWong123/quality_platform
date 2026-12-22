@@ -29,3 +29,40 @@ def test_catalog_endpoints_must_exist_in_openapi():
     entry = bug(observed_at=["GET /nowhere"])
     with pytest.raises(ValueError, match="patch_not_saved: unknown endpoint GET /nowhere"):
         check_tasks([], {entry.name: entry})
+
+
+def test_changed_bugs_ignore_notes():
+    from qp.eval.catalog import changed_bugs
+
+    old = {"a": bug(), "b": bug(), "gone": bug()}
+    new = {"a": bug(note="说明改了"), "b": bug(observed_at=["GET /orders/{id}"])}
+    assert changed_bugs(old, new, ["a", "b", "gone"]) == ["b", "gone"]
+    assert changed_bugs(old, new, ["a"]) == []
+
+
+def test_catalog_at_checks_the_recorded_hash():
+    import hashlib
+
+    from qp.eval.catalog import catalog_at
+
+    text = "- name: a\n  endpoints: [GET /x]\n  summary: s\n  source: t\n"
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    assert list(catalog_at("sha", digest, show=lambda sha: text.encode())) == ["a"]
+    with pytest.raises(ValueError, match="catalog"):
+        catalog_at("sha", "other", show=lambda sha: text.encode())
+
+
+def test_stale_switches_refuse_unless_accepted(monkeypatch):
+    import qp.eval.rescore as rescore
+
+    old = {"a": bug(), "b": bug()}
+    monkeypatch.setattr(rescore, "catalog_at", lambda sha, digest: old)
+    monkeypatch.setattr(
+        rescore, "load_catalog", lambda: {"a": bug(note="n"), "b": bug(implemented=False)}
+    )
+    manifest = {"catalog": "old", "git_sha": "sha", "bugs": ["a", "b"]}
+    assert rescore.stale_switches(dict(manifest, catalog="new"), "new", False) == []
+    with pytest.raises(ValueError, match="--stale-bugs"):
+        rescore.stale_switches(manifest, "new", False)
+    assert rescore.stale_switches(manifest, "new", True) == ["b"]
+    assert rescore.stale_switches(dict(manifest, bugs=["a"]), "new", False) == []

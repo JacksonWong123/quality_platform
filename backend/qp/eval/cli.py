@@ -149,11 +149,18 @@ def compare_command(
 
 
 @app.command("rescore")
-def rescore_command(directory: Path, out: Annotated[Path, typer.Option()], tasks: Path = TASKS):
+def rescore_command(
+    directory: Path,
+    out: Annotated[Path, typer.Option()],
+    tasks: Path = TASKS,
+    stale_bugs: Annotated[
+        bool, typer.Option(help="开关定义变了时仍然重评分，把这些开关标为已失效、不参与对比")
+    ] = False,
+):
     from qp.eval.rescore import rescore
 
     definitions, _ = invoke(checked, tasks)
-    invoke(asyncio.run, rescore(directory, out, definitions))
+    invoke(asyncio.run, rescore(directory, out, definitions, stale_bugs=stale_bugs))
     typer.echo(str(out / "report.md"))
 
 

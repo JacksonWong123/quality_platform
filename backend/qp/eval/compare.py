@@ -72,9 +72,11 @@ def compare(a, b, labels_path=LABELS, allow_task_diff=False):
             f"{c['stable']}/{c['points']} | {d['stable']}/{d['points']} |"
         )
     lines += ["", "## 缺陷检出", ""]
-    lines.append("草稿新增检出：" + " → ".join(ratio(*added_detection(m)) for m in (first, second)))
-    lines += ["", "| 开关 | A 种子 / 草稿新增 | B 种子 / 草稿新增 |", "|---|---|---|"]
+    # A switch stale on either side is left out of both, so the ratios share a denominator.
     stale = set(first.get("stale_bugs", [])) | set(second.get("stale_bugs", []))
+    detected = (ratio(*added_detection(m, stale)) for m in (first, second))
+    lines.append("草稿新增检出：" + " → ".join(detected))
+    lines += ["", "| 开关 | A 种子 / 草稿新增 | B 种子 / 草稿新增 |", "|---|---|---|"]
     for bug in sorted(first["matrix"].keys() | second["matrix"].keys()):
         cols = []
         for m in (first, second):

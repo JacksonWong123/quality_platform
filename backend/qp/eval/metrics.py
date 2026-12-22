@@ -70,12 +70,14 @@ def cost(samples):
     return counts
 
 
-def added_detection(manifest):
-    """(switch x repeat detected by drafts, switch x repeat) over switches no seed detects."""
+def added_detection(manifest, exclude=()):
+    """(switch x repeat detected by drafts, switch x repeat) over switches no seed detects.
+
+    Stale switches, and any in `exclude` (stale on the other side of a comparison), are left out.
+    """
+    skipped = {*manifest.get("stale_bugs", []), *exclude}
     rows = [
-        row
-        for bug, row in manifest["matrix"].items()
-        if not row["seed"] and bug not in manifest.get("stale_bugs", [])
+        row for bug, row in manifest["matrix"].items() if not row["seed"] and bug not in skipped
     ]
     return sum(row.get("added_hits", row["hits"]) for row in rows), sum(
         row["repeats"] for row in rows

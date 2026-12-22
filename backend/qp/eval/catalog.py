@@ -1,7 +1,11 @@
+import hashlib
+import subprocess
+
 from pydantic import TypeAdapter
 
 from qp.engine.models import Model
 from qp.eval.tasks import ROOT, read_yaml
+from qp.io.cases_yaml import yaml_format
 
 
 class Bug(Model):
@@ -25,6 +29,29 @@ def load_catalog(path=ROOT / "evals/bugs.yaml"):
     if len(catalog) != len(rows):
         raise ValueError("duplicate catalog entry")
     return catalog
+
+
+def git_show(sha):
+    return subprocess.check_output(["git", "show", f"{sha}:evals/bugs.yaml"], cwd=ROOT)
+
+
+def catalog_at(sha, expected, show=git_show):
+    """The fault catalog a past run used, read from its commit and checked against its hash."""
+    raw = show(sha)
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError(f"catalog at {sha} differs from the run's catalog hash")
+    rows = TypeAdapter(list[Bug]).validate_python(yaml_format().load(raw.decode()))
+    return {b.name: b for b in rows}
+
+
+def changed_bugs(old, new, names):
+    """Switches whose definition changed; a note only explains a switch, so it is ignored."""
+
+    def definition(catalog, name):
+        entry = catalog.get(name)
+        return entry and entry.model_dump(exclude={"note"})
+
+    return sorted(n for n in names if definition(old, n) != definition(new, n))
 
 
 def verify_catalog(catalog, health):

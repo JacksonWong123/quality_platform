@@ -161,9 +161,9 @@ docker compose exec -T mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"' < doc
 
 ### 重评分和人工复核
 
-在 `backend/` 中执行以下命令，输入目录须为完整的一轮结果，输出目录须为空。新版结果包含 `executions.jsonl`，存放无缺陷首轮和复跑记录。重评分使用当前任务和匹配器，复用原有检出，不调用模型或执行用例。`bugs.yaml` 哈希发生变化时会拒绝重评分。`report`、`compare` 和 `labels` 只读当前格式（`samples.jsonl` 的 `schema_version` 为 2），旧结果须先重评分。重评分会分配新的运行 ID，并在 `rescored.from_id` 记下来源。运行之后改过的参考答案不会被重新执行，这些任务列在 `stale_references` 中，不参与参考答案自检，由 CI 的 `eval-reference` 验证。
+在 `backend/` 中执行以下命令，输入目录须为完整的一轮结果，输出目录须为空。新版结果包含 `executions.jsonl`，存放无缺陷首轮和复跑记录。重评分使用当前任务和匹配器，复用原有检出，不调用模型或执行用例。`bugs.yaml` 变化时，从运行记录的提交读出当时的开关目录（须与记录的哈希一致），逐个比较开关定义，`note` 只是说明，不算定义变化。有开关定义变了时拒绝重评分；加 `--stale-bugs` 后照常重评分，这些开关记在 `stale_bugs`，报告里标为已失效，不计入草稿新增检出，`compare` 两边都排除。`report`、`compare` 和 `labels` 只读当前格式（`samples.jsonl` 的 `schema_version` 为 2），旧结果须先重评分。重评分会分配新的运行 ID，并在 `rescored.from_id` 记下来源。运行之后改过的参考答案不会被重新执行，这些任务列在 `stale_references` 中，不参与参考答案自检，由 CI 的 `eval-reference` 验证。
 
-v1 已用旧开关完成重评分并[归档](../evals/baselines/deepseek-flash-v1/report.md)。v2 起，`status_unvalidated` 对所有整数按 ENUM 序号处理，`order-status/status-2` 同步接受任意整数。当前版本重评 v1 会返回退出码 2。跨版本对比使用归档的 v1 和重评分后的 v2。
+v1 已用旧开关完成重评分并[归档](../evals/baselines/deepseek-flash-v1/report.md)。v2 起，`status_unvalidated` 对所有整数按 ENUM 序号处理，`order-status/status-2` 同步接受任意整数。重评 v1 需要加 `--stale-bugs`，`status_unvalidated` 记为已失效。
 
 以下两段是旧指标下的记录；v2 受框架问题影响，已由 v2b 取代，见 [评测可靠性方案](../docs/阶段3B-评测可靠性方案.md)。
 

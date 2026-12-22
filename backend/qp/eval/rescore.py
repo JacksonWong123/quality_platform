@@ -10,6 +10,7 @@ from qp.agent.drafts import DraftSet
 from qp.config import Settings
 from qp.db.session import make_engine
 from qp.engine.models import CaseSpec
+from qp.eval.catalog import catalog_at, changed_bugs, load_catalog
 from qp.eval.executions import LEGACY_CATALOG, RunRecord, catalog_hash, recover
 from qp.eval.facts import execution_facts
 from qp.eval.metrics import matrix
@@ -120,11 +121,26 @@ async def restore_run(source, tasks, factory=None):
     return manifest, records, bases, rows, refs
 
 
-async def rescore(source, out, tasks, factory=None):
+def stale_switches(manifest, fingerprint, allow):
+    """Switches redefined since the run; refused unless the caller accepts losing them."""
+    recorded = manifest.get("catalog", LEGACY_CATALOG)
+    if recorded == fingerprint:
+        return []
+    old = catalog_at(manifest["git_sha"], recorded)
+    stale = changed_bugs(old, load_catalog(), manifest["bugs"])
+    if stale and not allow:
+        raise ValueError(
+            "catalog changed, cannot reuse detections of "
+            + ", ".join(stale)
+            + "；加 --stale-bugs 把这些开关标为已失效后重评分"
+        )
+    return stale
+
+
+async def rescore(source, out, tasks, factory=None, stale_bugs=False):
     manifest = read_run(source)[0]
     fingerprint = catalog_hash()
-    if manifest.get("catalog", LEGACY_CATALOG) != fingerprint:
-        raise ValueError("catalog changed, cannot reuse detections")
+    stale = stale_switches(manifest, fingerprint, stale_bugs)
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"result directory must be empty: {out}")
     definitions = {t.id: t for t in tasks}
@@ -144,10 +160,15 @@ async def rescore(source, out, tasks, factory=None):
         "at": now.isoformat(),
     }
     manifest["id"] = now.strftime("%Y%m%dT%H%M%S.%fZ")
-    stale = set(manifest["stale_references"])
+    manifest["stale_bugs"] = sorted({*manifest.get("stale_bugs", []), *stale})
+    # Notes only explain switches; show the current wording.
+    catalog = load_catalog()
+    manifest["notes"] = {b: catalog[b].note for b in manifest["bugs"] if catalog[b].note}
+    edited = set(manifest["stale_references"])
     checked = samples if manifest["model"] == "reference" else references
-    checked = [row for row in checked if row["task"] not in stale]
-    manifest["reference_failures"] = reference_failures(checked, bases, manifest["bugs"])
+    checked = [row for row in checked if row["task"] not in edited]
+    live = [b for b in manifest["bugs"] if b not in manifest["stale_bugs"]]
+    manifest["reference_failures"] = reference_failures(checked, bases, live)
     manifest["matrix"] = matrix(manifest["bugs"], samples, bases, manifest["model"], references)
     out.mkdir(parents=True, exist_ok=True)
     shutil.copytree(source / "traces", out / "traces")
