@@ -15,7 +15,12 @@ from qp.eval.attribution import issues_for, tool_sequence
 from qp.eval.catalog import scope, verify_catalog
 from qp.eval.executions import RunRecord, catalog_hash
 from qp.eval.facts import execution_facts
-from qp.eval.generators import GenerationFailure, ReferenceGenerator
+from qp.eval.generators import (
+    EvaluationAborted,
+    GenerationFailure,
+    ReferenceGenerator,
+    account_error,
+)
 from qp.eval.match import assess
 from qp.eval.metrics import draft_metrics, matrix, split_detections, unrepeatable
 from qp.eval.results import write_json, write_lines
@@ -64,6 +69,7 @@ class Sample:
 async def generate(sample, factory, generator, out):
     start = perf_counter()
     trace = {}
+    abort = None
     stage = "generation_error"
     try:
         result = await generator.generate(factory, sample.task, sample.workspace)
@@ -76,6 +82,8 @@ async def generate(sample, factory, generator, out):
             saved = await apply_drafts(session, sample.workspace.module_id, result.drafts)
         sample.ids = {d.key: str(d.target_case_id or saved.created[d.key]) for d in sample.drafts}
     except Exception as exc:
+        if account_error(exc):
+            abort = exc
         sample.error = f"{type(exc).__name__}: {exc}"
         sample.error_stage = stage
         trace["error"] = sample.error
@@ -85,6 +93,8 @@ async def generate(sample, factory, generator, out):
             sample.tools = tool_sequence(exc.messages)
     sample.generation_seconds = perf_counter() - start
     write_json(out / "traces" / f"{sample.id}.json", trace)
+    if abort is not None:
+        raise EvaluationAborted(sample.error) from abort
 
 
 def failures(results):
@@ -241,12 +251,23 @@ async def evaluate(
         response.raise_for_status()
         document = response.json()
 
+        aborted = False
+
         async def prepare(pair):
+            nonlocal aborted
+            if aborted:
+                return
             task, k = pair
             ws = await create_workspace(factory, task, document, base_url)
             sample = Sample(task, k, ws)
-            if k:
-                await generate(sample, factory, ReferenceGenerator() if k < 0 else generator, out)
+            if k and not aborted:
+                try:
+                    await generate(
+                        sample, factory, ReferenceGenerator() if k < 0 else generator, out
+                    )
+                except EvaluationAborted:
+                    aborted = True
+                    raise
             return sample
 
         first = 0 if model == "reference" else -1
