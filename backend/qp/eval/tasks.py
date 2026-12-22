@@ -45,6 +45,16 @@ def validate_pattern(node):
                 raise ValueError(f"{op}: {exc}") from exc
         elif op in {"$len", "$len_gt"} and type(arg) is int and arg >= 0:
             continue
+        elif (
+            op == "$len_between"
+            and isinstance(arg, list)
+            and len(arg) == 2
+            and all(type(n) is int and n >= 0 for n in arg)
+            and arg[0] <= arg[1]
+        ):
+            continue
+        elif op == "$integral" and isinstance(arg, bool):
+            continue
         elif op in {"$gt", "$lt"} and type(arg) in (float, int):
             continue
         elif op == "$type" and isinstance(arg, str) and arg in TYPES:
@@ -79,6 +89,12 @@ def matches_value(pattern, value):
                 return False
             if len(value) != arg if key == "$len" else len(value) <= arg:
                 return False
+        elif key == "$len_between":
+            if not isinstance(value, (str, list, dict)) or not arg[0] <= len(value) <= arg[1]:
+                return False
+        elif key == "$integral":
+            if type(value) not in (int, float) or (type(value) is int or value.is_integer()) != arg:
+                return False
         elif key in ("$gt", "$lt"):
             if type(value) not in (int, float) or (value <= arg if key == "$gt" else value >= arg):
                 return False
@@ -98,11 +114,16 @@ class RequestPattern(Model):
     path: str
     body: dict[str, JsonValue] = Field(default_factory=dict)
     query: dict[str, JsonValue] = Field(default_factory=dict)
-    auth: Literal["none", "invalid", "valid", "deleted"] | None = None
+    auth: Literal["none", "malformed", "invalid", "valid", "deleted"] | None = None
     owner: Literal["self", "other"] | None = None
     email_state: Literal["new", "duplicate", "case_variant", "deleted"] | None = None
+    # State of the addressed resource before the request.
+    resource_state: Literal["exists", "deleted", "missing"] | None = None
+    order_status: Literal["created", "cancelled"] | None = None
     different_actor: bool = False
     after: "RequestPattern | None" = None
+    # Only inside `after`: the predecessor's response status (default: any 2xx).
+    status: int | None = Field(default=None, ge=100, le=599)
 
     @field_validator("body", "query")
     @classmethod
@@ -115,9 +136,18 @@ class Scenario(Model):
     id: str = Field(pattern=r"^[a-z0-9-]+$")
     request: RequestPattern
 
+    @field_validator("request")
+    @classmethod
+    def status_only_in_after(cls, request):
+        if request.status is not None:
+            raise ValueError("request.status is only allowed inside after")
+        return request
+
 
 class Covered(Scenario):
     status: int | None = Field(default=None, ge=100, le=599)
+    # A covered request with a body must have exactly these keys, plus any optional ones.
+    optional: list[str] = Field(default_factory=list)
 
 
 class Expect(Model):

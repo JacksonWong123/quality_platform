@@ -178,7 +178,9 @@ def reference_facts(seed, drafts):
         if missing:
             facts[identifier] = Fact.literal(case)
             continue
-        status = next((r.expected for r in rules if r.type == "status_eq"), 0)
+        status = next((r.expected for r in rules if r.type == "status_eq"), None)
+        if status is None:
+            status = offline_status(history, case, request)
         data = {}
         email = (
             (request["body"] or {}).get("email", "") if isinstance(request["body"], dict) else ""
@@ -198,7 +200,10 @@ def reference_facts(seed, drafts):
                 data = {
                     "id": position,
                     "account_id": history.tokens.get(header.removeprefix("Bearer ")),
+                    "status": "created",
                 }
+        elif case.method == "PATCH" and status == 200 and isinstance(request["body"], dict):
+            data = dict(request["body"])
         facts[identifier] = history.observe(
             case, request, {"status": status, "body": {"data": data}}
         )
@@ -207,3 +212,20 @@ def reference_facts(seed, drafts):
             if field_name in data:
                 variables[extract.var] = data[field_name]
     return facts
+
+
+def offline_status(history, case, request):
+    """Guess the SUT's answer for a reference case that asserts no status (unspecified points)."""
+    header = next((v for k, v in request["headers"].items() if k.lower() == "authorization"), "")
+    scheme, _, credential = header.partition(" ")
+    account = history.tokens.get(credential.strip()) if scheme.lower() == "bearer" else None
+    if case.path not in ("/accounts", "/auth/login") and (
+        account is None or account in history.deleted
+    ):
+        return 401
+    if "{id}" in case.path:
+        resource = urlsplit(request["url"]).path.rsplit("/", 1)[-1]
+        lifecycle, owner, _ = history.resource(case.path, resource)
+        if lifecycle != "exists" or owner != account:
+            return 404
+    return {"POST": 201, "DELETE": 204}.get(case.method, 200)

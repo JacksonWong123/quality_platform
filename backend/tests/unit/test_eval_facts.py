@@ -36,7 +36,14 @@ def test_deleted_order_cannot_match_an_owned_live_order():
         "DELETE", "/orders/{id}", None, {}, owner="self", resource="9", response_status=204
     )
     repeated = Fact(
-        "DELETE", "/orders/{id}", None, {}, resource="9", observed=True, prior=(deletion,)
+        "DELETE",
+        "/orders/{id}",
+        None,
+        {},
+        owner="nobody",
+        resource="9",
+        observed=True,
+        prior=(deletion,),
     )
     assert (
         request_matches(

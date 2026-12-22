@@ -12,7 +12,8 @@ MISJUDGED = "评测规则误判"
 # not_duplicate: the draft is not counted as a duplicate.
 # no_match: the draft does not match the point at all.
 # hit: the point is hit in the sample.
-EXPECTATIONS = ("not_duplicate", "no_match", "hit")
+# no_issue: the draft's result for the point raises no attribution issue.
+EXPECTATIONS = ("not_duplicate", "no_match", "hit", "no_issue")
 
 
 def parse_issue(issue_id):
@@ -66,6 +67,9 @@ def violations(entry, row):
         bad = [m for m in rows if m["point"] == entry["point"]]
     elif expect == "hit":
         return [] if entry["point"] in row["hits"] else [f"{entry['point']} not hit"]
+    elif expect == "no_issue":
+        key = f"{entry['draft']}/{entry['point']}"
+        return [i["id"] for i in row["issues"] if i["key"] == key]
     else:
         return [f"unknown expectation {expect!r}"]
     return [f"{m['draft']}/{m['point'] or '-'}: {m['result']}" for m in bad]

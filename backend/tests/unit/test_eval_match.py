@@ -77,7 +77,9 @@ def test_covered_status_and_point_precedence():
     draft = task.reference_set(task.seed_cases()).drafts[1]
     fact = Fact.literal(draft.case)
     fact.auth = "valid"
-    task.covered = [Covered(id="existing", request=task.points[1].request, status=201)]
+    task.covered = [
+        Covered(id="existing", request=task.points[1].request, status=201, optional=["product"])
+    ]
 
     def results():
         return [r["result"] for r in assess(task, [draft], [], {draft.key: fact})[0]]
@@ -184,3 +186,143 @@ def test_unspecified_allow_path(rules, expected):
         case={"title": "test", **request, "path_params": {"id": "1"}, "assertions": assertions},
     )
     assert verdict(point, draft) == expected
+
+
+def fact(method, path, body=None, *, status=200, prior=(), **context):
+    from qp.eval.facts import Fact
+
+    return Fact(
+        method, path, body, {}, observed=True, prior=tuple(prior), response_status=status, **context
+    )
+
+
+def drafted(key, case, **fields):
+    return CaseDraft(key=key, basis="b", coverage="c", case={"title": key, **case}, **fields)
+
+
+def test_update_that_only_adds_assertions_is_not_a_duplicate():
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from qp.engine.models import CaseSpec
+    from qp.eval.match import assess
+    from qp.eval.tasks import Covered
+
+    request = {"method": "POST", "path": "/accounts", "body": {"email": "a@x.org"}}
+    seed = [CaseSpec(id=uuid4(), title="重复注册", **request)]
+    covered = Covered(
+        id="dup", request={"method": "POST", "path": "/accounts", "email_state": "duplicate"}
+    )
+    task = SimpleNamespace(points=[], covered=[covered])
+    update = drafted(
+        "u",
+        {**request, "assertions": [{"type": "status_eq", "expected": 409}]},
+        action="update",
+        target_case_id=seed[0].id,
+    )
+    facts = {
+        str(seed[0].id): fact(
+            "POST", "/accounts", request["body"], status=409, email_state="duplicate", auth="none"
+        )
+    }
+    rows, _ = assess(task, [update], seed, facts, facts)
+    assert [r["result"] for r in rows] == ["extra"]
+    created = drafted("c", request, action="create")
+    facts["c"] = facts[str(seed[0].id)]
+    rows, _ = assess(task, [created], seed, facts, facts)
+    assert [r["result"] for r in rows] == ["duplicate"]
+    prerequisite = drafted("p", request, action="create", is_prerequisite=True)
+    facts["p"] = facts["c"]
+    rows, _ = assess(task, [prerequisite], seed, facts, facts)
+    assert rows == []
+
+
+@pytest.mark.parametrize(
+    "body,optional,duplicate",
+    [
+        ({"product": "book", "quantity": 1}, [], True),
+        ({"product": "b", "quantity": 1}, [], False),
+        ({"product": "book", "quantity": 1, "remark": "x"}, [], False),
+        ({"product": "book", "quantity": 1, "remark": "x"}, ["remark"], True),
+    ],
+)
+def test_covered_with_body_is_closed(body, optional, duplicate):
+    from types import SimpleNamespace
+
+    from qp.eval.match import assess
+    from qp.eval.tasks import Covered
+
+    covered = Covered(
+        id="existing-q1",
+        optional=optional,
+        request={
+            "method": "POST",
+            "path": "/orders",
+            "auth": "valid",
+            "body": {"quantity": 1, "product": {"$len_between": [2, 64]}},
+        },
+    )
+    task = SimpleNamespace(points=[], covered=[covered])
+    draft = drafted("d", {"method": "POST", "path": "/orders", "body": body}, action="create")
+    rows, _ = assess(task, [draft], [], {"d": fact("POST", "/orders", body, auth="valid")})
+    assert ([r["result"] for r in rows] == ["duplicate"]) is duplicate
+
+
+def test_after_requires_the_declared_predecessor_status():
+    from qp.eval.match import request_matches
+    from qp.eval.tasks import RequestPattern
+
+    def after(method, status=404):
+        return RequestPattern(
+            method="GET",
+            path="/orders/{id}",
+            owner="self",
+            after={"method": method, "path": "/orders/{id}", "owner": "other", "status": status},
+        )
+
+    history = [
+        fact("GET", "/orders/{id}", status=404, owner="other", resource="4"),
+        fact("PATCH", "/orders/{id}", status=404, owner="other", resource="4"),
+    ]
+    reread = fact("GET", "/orders/{id}", owner="self", resource="4", prior=history)
+    assert [request_matches(after(m), reread) for m in ("GET", "PATCH", "DELETE")] == [
+        True,
+        True,
+        False,
+    ]
+    assert request_matches(after("PATCH", 200), reread) is False
+
+
+def test_after_requires_a_successful_predecessor_by_default():
+    from qp.eval.match import request_matches
+    from qp.eval.tasks import RequestPattern
+
+    pattern = RequestPattern(
+        method="DELETE", path="/orders/{id}", after={"method": "DELETE", "path": "/orders/{id}"}
+    )
+    failed = fact("DELETE", "/orders/{id}", status=401, resource="4", auth="invalid")
+    first = fact("DELETE", "/orders/{id}", status=204, resource="4", prior=[failed])
+    assert request_matches(pattern, first) is False
+    again = fact("DELETE", "/orders/{id}", status=404, resource="4", prior=[failed, first])
+    assert request_matches(pattern, again) is True
+    other = fact("DELETE", "/orders/{id}", status=204, resource="5", prior=[failed, first])
+    assert request_matches(pattern, other) is False
+
+
+@pytest.mark.parametrize(
+    "context,expected",
+    [
+        ({"order_status": "created", "resource_state": "exists"}, True),
+        ({"order_status": "cancelled", "resource_state": "exists"}, False),
+        ({"resource_state": "deleted"}, False),
+        ({}, None),
+    ],
+)
+def test_resource_preconditions(context, expected):
+    from qp.eval.match import request_matches
+    from qp.eval.tasks import RequestPattern
+
+    pattern = RequestPattern(
+        method="PATCH", path="/orders/{id}", order_status="created", resource_state="exists"
+    )
+    assert request_matches(pattern, fact("PATCH", "/orders/{id}", **context)) is expected

@@ -16,6 +16,15 @@ from qp.eval.tasks import RequestPattern, matches_value
         ({"$gt": 0}, True, False),
         ({"$in": [1, "2"]}, True, False),
         (5, 5.0, False),
+        ({"$len_between": [2, 64]}, "ab", True),
+        ({"$len_between": [2, 64]}, "a", False),
+        ({"$len_between": [2, 3]}, "abcd", False),
+        ({"$integral": False}, 2.5, True),
+        ({"$integral": False}, 5.0, False),
+        ({"$integral": False}, 3, False),
+        ({"$integral": True}, 5.0, True),
+        ({"$integral": True}, True, False),
+        ({"$integral": False}, "2.5", False),
     ],
 )
 def test_operators(spec, value, expected):
@@ -80,4 +89,34 @@ def test_bad_allow(allow):
             kind="unspecified",
             basis="x",
             allow=allow,
+        )
+
+
+@pytest.mark.parametrize(
+    "spec", [{"$len_between": [3, 1]}, {"$len_between": [1]}, {"$integral": "no"}]
+)
+def test_bad_new_operators(spec):
+    with pytest.raises(ValueError):
+        RequestPattern(method="POST", path="/orders", body={"quantity": spec})
+
+
+def test_status_only_in_after():
+    from qp.eval.tasks import Point
+
+    request = {"method": "GET", "path": "/orders/{id}"}
+    after = {"method": "DELETE", "path": "/orders/{id}", "status": 404}
+    Point(
+        id="p",
+        kind="documented",
+        basis="b",
+        expect={"status": 200},
+        request={**request, "after": after},
+    )
+    with pytest.raises(ValueError, match="after"):
+        Point(
+            id="p",
+            kind="documented",
+            basis="b",
+            expect={"status": 200},
+            request={**request, "status": 200},
         )
