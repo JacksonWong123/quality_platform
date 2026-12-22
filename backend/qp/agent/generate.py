@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
+from typing import Annotated
 
+from pydantic import Field
 from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.usage import UsageLimits
@@ -16,13 +18,36 @@ from qp.io.cases_yaml import find_module
 @dataclass(kw_only=True)
 class GeneratorDeps(AssistantDeps):
     warnings: list[str] = field(default_factory=list)
+    generated_strings: set[str] = field(default_factory=set)
+
+
+def make_string(
+    ctx: RunContext[GeneratorDeps], length: Annotated[int, Field(strict=True, ge=1, le=10000)]
+) -> str:
+    """生成指定长度的测试字符串。请将返回值完整复制到草稿中。"""
+    groups = "".join(f"{end:->10}" for end in range(10, length + 1, 10))
+    value = groups + "a" * (length % 10)
+    ctx.deps.generated_strings.add(value)
+    return value
+
+
+def long_string_errors(value, generated: set[str], path: str):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from long_string_errors(child, generated, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from long_string_errors(child, generated, f"{path}[{index}]")
+    elif isinstance(value, str) and len(value) >= 100 and "{{" not in value:
+        if not any(part in value for part in generated):
+            yield f"{path} 长度为 {len(value)}，请调用 make_string 生成所需长度并原样复制完整返回值"
 
 
 generator_agent = Agent(
     None,
     output_type=DraftSet,
     deps_type=GeneratorDeps,
-    tools=READ_TOOLS,
+    tools=[*READ_TOOLS, make_string],
     instructions=GENERATOR,
     retries=2,
     max_tool_concurrency=1,
@@ -54,6 +79,8 @@ async def check_output(ctx: RunContext[GeneratorDeps], output: DraftSet) -> Draf
         cases = await module_rows(session, module.id)
         endpoints = await endpoint_pairs(session, module.service_id)
     errors, warnings = validate_drafts(output, [r.spec() for r in cases], endpoints)
+    for draft in output.drafts:
+        errors.extend(long_string_errors(draft.model_dump(), ctx.deps.generated_strings, draft.key))
     for name in ("list_cases", "get_endpoint_spec"):
         if name not in read:
             errors.append(f"请先调用 {name} 核实依据")
