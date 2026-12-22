@@ -82,13 +82,9 @@ def restore_sample(source, task, row, runs):
     return sample
 
 
-async def rescore(source, out, tasks, factory=None):
+async def restore_run(source, tasks, factory=None):
+    """Re-analyze a finished run with the given task definitions, without executing anything."""
     manifest, samples, bases = read_run(source)
-    fingerprint = catalog_hash()
-    if manifest.get("catalog", LEGACY_CATALOG) != fingerprint:
-        raise ValueError("catalog changed, cannot reuse detections")
-    if out.exists() and any(out.iterdir()):
-        raise ValueError(f"result directory must be empty: {out}")
     definitions = {t.id: t for t in tasks}
     ref = source / "reference.jsonl"
     references = [json.loads(line) for line in ref.read_text().splitlines()] if ref.exists() else []
@@ -108,7 +104,18 @@ async def rescore(source, out, tasks, factory=None):
     def score(rows):
         return [analyze(restore(row), baseline[row["task"]]) for row in rows]
 
-    samples, references = score(samples), score(references)
+    return manifest, records, bases, score(samples), score(references)
+
+
+async def rescore(source, out, tasks, factory=None):
+    manifest = read_run(source)[0]
+    fingerprint = catalog_hash()
+    if manifest.get("catalog", LEGACY_CATALOG) != fingerprint:
+        raise ValueError("catalog changed, cannot reuse detections")
+    if out.exists() and any(out.iterdir()):
+        raise ValueError(f"result directory must be empty: {out}")
+    definitions = {t.id: t for t in tasks}
+    manifest, records, bases, samples, references = await restore_run(source, tasks, factory)
     manifest["tasks"] = {name: task_hash(definitions[name]) for name in manifest["tasks"]}
     manifest["catalog"] = fingerprint
     manifest["rescored"] = {

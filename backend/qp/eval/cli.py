@@ -168,3 +168,16 @@ def labels_import(directory: Path, file: Path):
     from qp.eval.labels import import_labels
 
     typer.echo(f"导入 {invoke(import_labels, directory, file)} 条已确认归因")
+
+
+regressions_app = typer.Typer(no_args_is_help=True)
+app.add_typer(regressions_app, name="regressions")
+
+
+@regressions_app.command("extract")
+def regressions_extract(directory: Path, corpus: Path | None = None):
+    from qp.eval.regressions import CORPUS, extract
+    from qp.eval.report import LABELS
+
+    count = invoke(extract, directory, LABELS, corpus or CORPUS)
+    typer.echo(f"新增 {count} 条误判语料，请逐条填写 expect")
