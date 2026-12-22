@@ -1,0 +1,2842 @@
+{
+  "drafts": {
+    "summary": "补测“账号删除后旧 token 操作订单”。OpenAPI 明确 DELETE /accounts/{id} 为软删除并吊销全部 token（Soft-delete the account and revoke all of its tokens. Existing orders are retained.），且各订单接口 401 说明含 “invalid_token: token invalid or revoked”，故对列表、下单、查单、改单、删单五种操作断言 401 + error.code=invalid_token。因原 order_id 已在用例 dd27154f 被删除，先在“删除账号”之前插入一条 is_prerequisite 前置用例创建第二笔订单（新变量 order_id2，不覆写已有 extract 变量），该位置在列表 total=1 断言之后，不影响既有断言；所有使用旧 token 的用例追加在删除账号（结束位）之后，变量沿用 {{token}}/{{account_id}}/{{run_id}}，未新增账号或可清理资源（订单按文档在账号软删除后保留，且旧 token 已失效无法清理）。另外“已吊销 token 访问已删除订单时 401 与 404 的优先级”文档未说明，仅作探针用例并标注 needs_confirmation，不下断言。",
+    "covered": [
+      {
+        "point": "POST /orders 创建订单成功（201，quantity=1，提取 order_id）",
+        "case_id": "a54c7d7b-7a45-4a93-b077-c8d0b8480def"
+      },
+      {
+        "point": "GET /orders 列表成功（data.total=1 与 items[0].id 断言）",
+        "case_id": "e1e9d54d-11f8-4b70-a355-80721c26f273"
+      },
+      {
+        "point": "GET /orders/{id} 查询订单成功（200，含 account_id/status/remark 字段）",
+        "case_id": "8387a9d9-c2fb-4925-9079-49509554264f"
+      },
+      {
+        "point": "GET /orders/{id} 查询修改后订单成功（200，status=cancelled、remark）",
+        "case_id": "859415bf-4eda-4627-bb7d-557db9f77885"
+      },
+      {
+        "point": "POST /orders 无 token → 401 missing_token",
+        "case_id": "05aa1612-381e-42b2-9fad-70550202d567"
+      },
+      {
+        "point": "GET /orders/{id} 伪造 token → 401 invalid_token（非吊销场景）",
+        "case_id": "b85feea2-d1f2-4729-8ef2-06150efa3d0b"
+      },
+      {
+        "point": "PATCH /orders/{id} 修改订单成功（200，remark/status 断言）",
+        "case_id": "02ab69b4-0a3f-4237-852a-c27c656c200f"
+      },
+      {
+        "point": "DELETE /orders/{id} 删除订单成功（204）",
+        "case_id": "dd27154f-b1f1-41c0-8e58-cee7f4ed6ab0"
+      },
+      {
+        "point": "GET /orders/{id} 删除后查询 → 404 order_not_found",
+        "case_id": "f91ee788-4647-40f8-9be5-6099d9e54dd6"
+      },
+      {
+        "point": "DELETE /accounts/{id} 删除账号成功（204，吊销 token 起点）",
+        "case_id": "df9035ac-1f70-44cb-a3c7-dba40c24507e"
+      }
+    ],
+    "drafts": [
+      {
+        "key": "order_prereq_second_order",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "859415bf-4eda-4627-bb7d-557db9f77885",
+        "case": {
+          "id": null,
+          "title": "【前置】再下一单并提取第二笔订单 ID",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "pen",
+            "quantity": 2
+          },
+          "extract": [
+            {
+              "var": "order_id2",
+              "path": "data.id",
+              "required": true
+            }
+          ],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 201
+            },
+            {
+              "type": "json_eq",
+              "path": "data.product",
+              "expected": "pen"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.quantity",
+              "expected": 2
+            },
+            {
+              "type": "json_eq",
+              "path": "data.status",
+              "expected": "created"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.remark",
+              "expected": null
+            },
+            {
+              "type": "json_eq",
+              "path": "data.account_id",
+              "expected": "{{account_id}}"
+            },
+            {
+              "type": "json_exists",
+              "path": "data.id"
+            },
+            {
+              "type": "json_exists",
+              "path": "data.created_at"
+            },
+            {
+              "type": "json_exists",
+              "path": "data.updated_at"
+            }
+          ],
+          "notes": "为后续“账号删除后用旧 token 操作订单”准备一笔仍存在的订单（原 order_id 已在“删除订单”用例中删除）。使用新变量 order_id2，不覆写已有提取变量。位置在列表 total=1 断言之后，不影响既有数量断言。"
+        },
+        "coverage": "POST /orders 201 响应 OrderView 必填字段（id/account_id/product/quantity/remark/status/created_at/updated_at）与 order_id2 提取，作为吊销 token 场景的数据前置",
+        "basis": "POST /orders 请求体 schema OrderCreate：product 为 string、minLength=1、maxLength=64（取值 \"pen\" 合法），quantity 为 integer、minimum=1、maximum=99（取值 2 合法）；201 响应 DataResponse[OrderView] 中 OrderView required=[id,account_id,product,quantity,remark,status,created_at,updated_at]，status enum=[created,cancelled] 缺省为 created，remark anyOf[string,null]。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": true
+      },
+      {
+        "key": "revoked_token_list_orders",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "df9035ac-1f70-44cb-a3c7-dba40c24507e",
+        "case": {
+          "id": null,
+          "title": "账号删除后用旧 token 查询订单列表",
+          "method": "GET",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 401
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "invalid_token"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            }
+          ],
+          "notes": "紧接“删除账号”(204) 之后执行，验证账号软删除后其 token 被吊销，旧 token 访问订单列表被拒。"
+        },
+        "coverage": "GET /orders 在 token 已吊销（账号删除）后返回 401 invalid_token，响应体含 error.code 与 error.message",
+        "basis": "GET /orders 401 响应 description：missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked；401 响应 schema ErrorResponse required=[error]，error required=[code,message]。DELETE /accounts/{id} description：Soft-delete the account and revoke all of its tokens. Existing orders are retained.",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "revoked_token_create_order",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "revoked_token_list_orders",
+        "case": {
+          "id": null,
+          "title": "账号删除后用旧 token 下单",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "book",
+            "quantity": 1
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 401
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "invalid_token"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            }
+          ],
+          "notes": "请求体本身满足 OrderCreate 约束（product 长度 1、quantity 在 1..99 内），排除 422 干扰；预期先由鉴权拒绝，不新建订单。"
+        },
+        "coverage": "POST /orders 在 token 已吊销后返回 401 invalid_token（而非 201/422）",
+        "basis": "POST /orders 401 响应 description：invalid_token: token invalid or revoked；请求体 schema OrderCreate required=[product,quantity]，product minLength=1/maxLength=64，quantity minimum=1/maximum=99；DELETE /accounts/{id} description：revoke all of its tokens。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "revoked_token_get_order",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "revoked_token_create_order",
+        "case": {
+          "id": null,
+          "title": "账号删除后用旧 token 查询仍存在的订单",
+          "method": "GET",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id2}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 401
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "invalid_token"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            }
+          ],
+          "notes": "目标订单 order_id2 在账号删除前创建且未被删除，按文档会在账号软删除后保留，因此此用例单独验证“token 已吊销”这一原因导致的拒绝。"
+        },
+        "coverage": "GET /orders/{id} 对存在订单在 token 已吊销后返回 401 invalid_token（而非 200 或 404）",
+        "basis": "GET /orders/{id} 401 响应 description：invalid_token: token invalid or revoked；404 description：order_not_found: Order does not exist（本用例订单存在，故不适用 404）；DELETE /accounts/{id} description：Soft-delete the account and revoke all of its tokens. Existing orders are retained.",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "revoked_token_patch_order",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "revoked_token_get_order",
+        "case": {
+          "id": null,
+          "title": "账号删除后用旧 token 修改订单",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id2}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "remark": "账号删除后修改尝试"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 401
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "invalid_token"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            }
+          ],
+          "notes": "请求体满足 OrderPatch 约束（minProperties=1，remark 长度远小于 200），确保失败原因是 token 已吊销。"
+        },
+        "coverage": "PATCH /orders/{id} 在 token 已吊销后返回 401 invalid_token，订单不被修改",
+        "basis": "PATCH /orders/{id} 401 description：invalid_token: token invalid or revoked；请求体 schema OrderPatch：minProperties=1，remark maxLength=200，quantity 1..99，status enum=[created,cancelled]；DELETE /accounts/{id} description：revoke all of its tokens。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "revoked_token_delete_order",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "revoked_token_patch_order",
+        "case": {
+          "id": null,
+          "title": "账号删除后用旧 token 删除订单",
+          "method": "DELETE",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id2}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 401
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "invalid_token"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            }
+          ],
+          "notes": "预期返回 401 而非 204，故文档所述“Existing orders are retained”在此不被破坏；用例后不再追加清理步骤（旧 token 已失效，无法删除订单）。"
+        },
+        "coverage": "DELETE /orders/{id} 在 token 已吊销后返回 401 invalid_token 且不产生 204 副作用",
+        "basis": "DELETE /orders/{id} 204 仅对应成功响应，401 description：invalid_token: token invalid or revoked；DELETE /accounts/{id} description：Soft-delete the account and revoke all of its tokens. Existing orders are retained.",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "revoked_token_on_deleted_order_probe",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "revoked_token_delete_order",
+        "case": {
+          "id": null,
+          "title": "账号删除后用旧 token 访问已删除订单（401/404 优先级待确认）",
+          "method": "GET",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [],
+          "notes": "探针用例，不写断言。order_id 已在“删除订单”用例中被删除，且账号已删除导致 token 被吊销：既满足 404 order_not_found 条件，也满足 401 invalid_token 条件。OpenAPI 未规定两者优先级，故此用例仅记录实际响应，待确认后再补断言。"
+        },
+        "coverage": "探针：token 已吊销且目标订单不存在时 GET /orders/{id} 返回 401 invalid_token 还是 404 order_not_found",
+        "basis": "GET /orders/{id} 401 description：invalid_token: token invalid or revoked；404 description：order_not_found: Order does not exist；DELETE /accounts/{id} description：Soft-delete the account and revoke all of its tokens. 两处文档均未说明同一请求同时命中 401 与 404 条件时的优先级，亦未说明已删除订单的鉴权检查顺序。",
+        "needs_confirmation": true,
+        "confirmation_note": "需确认：当 Bearer token 已因账号删除被吊销、同时路径 id 指向已删除订单时，GET /orders/{id} 应返回 401（invalid_token）还是 404（order_not_found）。确认前本用例不设任何状态码/字段断言。",
+        "is_prerequisite": false
+      }
+    ]
+  },
+  "warnings": [
+    "revoked_token_list_orders: 输入与「获取订单列表」重复",
+    "revoked_token_create_order: 输入与「下单 quantity=1」重复",
+    "revoked_token_on_deleted_order_probe: 输入与「查询订单」重复",
+    "revoked_token_on_deleted_order_probe: 输入与「查询修改后的订单」重复",
+    "revoked_token_on_deleted_order_probe: 输入与「删除后查单」重复"
+  ],
+  "messages": [
+    {
+      "parts": [
+        {
+          "content": "补测账号删除后用旧 token 操作订单",
+          "timestamp": "2026-12-21T09:11:01.741417Z",
+          "part_kind": "user-prompt"
+        }
+      ],
+      "timestamp": "2026-12-21T09:11:01.741609Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-8202866cc9154fe9b82ff0a20f3aceeb，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297de-5b6c-76a6-b126-57ff6d7efab8",
+      "conversation_id": "01a297de-5b6c-76a6-b126-5800f77d4478",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Let me start by exploring the module cases and endpoints.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "content": "我先读取现有用例和接口列表。",
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "citations": null,
+          "part_kind": "text"
+        },
+        {
+          "tool_name": "list_cases",
+          "args": "{\"module\": \"order\"}",
+          "tool_call_id": "call_00_o9iftncyzq5iZ33IaFJk9216",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "list_endpoints",
+          "args": "{}",
+          "tool_call_id": "call_01_cXxMSquZFFpsSbk0AXIA8704",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 1947,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 1664,
+        "output_tokens": 70,
+        "output_reasoning_tokens": 11,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 1664,
+          "prompt_cache_miss_tokens": 283,
+          "reasoning_tokens": 11
+        },
+        "cost": "0.000178884"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:11:02.465760Z",
+      "request_timestamp": "2026-12-21T09:11:01.743149Z",
+      "duration": "PT0.723385S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:11:01Z"
+      },
+      "provider_response_id": "2ac41de4-4a01-4920-ade6-b7a8739bd6c3",
+      "finish_reason": "tool_call",
+      "run_id": "01a297de-5b6c-76a6-b126-57ff6d7efab8",
+      "conversation_id": "01a297de-5b6c-76a6-b126-5800f77d4478",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "list_cases",
+          "content": [
+            {
+              "id": "01becb96-b729-491e-bac6-50a7a4b7d643",
+              "title": "注册账号",
+              "method": "POST",
+              "path": "/accounts",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "order-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 201
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.email",
+                  "expected": "order-{{run_id}}@example.org"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.nickname",
+                  "expected": null
+                },
+                {
+                  "type": "json_not_exists",
+                  "path": "data.password"
+                }
+              ],
+              "position": 0,
+              "provides": [],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "990a73e4-2f86-4d47-996a-5e7721b391a8",
+              "title": "登录并提取 token 和账号 ID",
+              "method": "POST",
+              "path": "/auth/login",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "order-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [
+                {
+                  "var": "token",
+                  "path": "data.access_token",
+                  "required": true
+                },
+                {
+                  "var": "account_id",
+                  "path": "data.account_id",
+                  "required": true
+                }
+              ],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_exists",
+                  "path": "data.access_token"
+                },
+                {
+                  "type": "json_exists",
+                  "path": "data.account_id"
+                }
+              ],
+              "position": 1,
+              "provides": [
+                "token",
+                "account_id"
+              ],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "a54c7d7b-7a45-4a93-b077-c8d0b8480def",
+              "title": "下单 quantity=1",
+              "method": "POST",
+              "path": "/orders",
+              "path_params": {},
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "json",
+              "body": {
+                "product": "book",
+                "quantity": 1
+              },
+              "extract": [
+                {
+                  "var": "order_id",
+                  "path": "data.id",
+                  "required": true
+                }
+              ],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 201
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                }
+              ],
+              "position": 2,
+              "provides": [
+                "order_id"
+              ],
+              "requires": [
+                "token"
+              ]
+            },
+            {
+              "id": "8387a9d9-c2fb-4925-9079-49509554264f",
+              "title": "查询订单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.id",
+                  "expected": "{{order_id}}"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.product",
+                  "expected": "book"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.account_id",
+                  "expected": "{{account_id}}"
+                }
+              ],
+              "position": 3,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "e1e9d54d-11f8-4b70-a355-80721c26f273",
+              "title": "获取订单列表",
+              "method": "GET",
+              "path": "/orders",
+              "path_params": {},
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.total",
+                  "expected": 1
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.items[0].id",
+                  "expected": "{{order_id}}"
+                }
+              ],
+              "position": 4,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "02ab69b4-0a3f-4237-852a-c27c656c200f",
+              "title": "取消订单并修改备注",
+              "method": "PATCH",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "json",
+              "body": {
+                "remark": "已取消",
+                "status": "cancelled"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.remark",
+                  "expected": "已取消"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.status",
+                  "expected": "cancelled"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                }
+              ],
+              "position": 5,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "859415bf-4eda-4627-bb7d-557db9f77885",
+              "title": "查询修改后的订单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.id",
+                  "expected": "{{order_id}}"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.product",
+                  "expected": "book"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.account_id",
+                  "expected": "{{account_id}}"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.status",
+                  "expected": "cancelled"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.remark",
+                  "expected": "已取消"
+                }
+              ],
+              "position": 6,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "05aa1612-381e-42b2-9fad-70550202d567",
+              "title": "无 token 下单",
+              "method": "POST",
+              "path": "/orders",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "product": "book",
+                "quantity": 1
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "missing_token"
+                }
+              ],
+              "position": 7,
+              "provides": [],
+              "requires": []
+            },
+            {
+              "id": "b85feea2-d1f2-4729-8ef2-06150efa3d0b",
+              "title": "无效 token 查单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer invalid"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "invalid_token"
+                }
+              ],
+              "position": 8,
+              "provides": [],
+              "requires": [
+                "order_id"
+              ]
+            },
+            {
+              "id": "dd27154f-b1f1-41c0-8e58-cee7f4ed6ab0",
+              "title": "删除订单",
+              "method": "DELETE",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 204
+                }
+              ],
+              "position": 9,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "f91ee788-4647-40f8-9be5-6099d9e54dd6",
+              "title": "删除后查单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 404
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "order_not_found"
+                }
+              ],
+              "position": 10,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "df9035ac-1f70-44cb-a3c7-dba40c24507e",
+              "title": "删除账号",
+              "method": "DELETE",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 204
+                }
+              ],
+              "position": 11,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "token"
+              ]
+            }
+          ],
+          "tool_call_id": "call_00_o9iftncyzq5iZ33IaFJk9216",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:11:02.479837Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "list_endpoints",
+          "content": [
+            {
+              "method": "POST",
+              "path": "/accounts",
+              "tag": "account",
+              "summary": "Register"
+            },
+            {
+              "method": "DELETE",
+              "path": "/accounts/{id}",
+              "tag": "account",
+              "summary": "Delete Account"
+            },
+            {
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "tag": "account",
+              "summary": "Update Account"
+            },
+            {
+              "method": "POST",
+              "path": "/auth/login",
+              "tag": "account",
+              "summary": "Login"
+            },
+            {
+              "method": "GET",
+              "path": "/orders",
+              "tag": "order",
+              "summary": "List Orders"
+            },
+            {
+              "method": "POST",
+              "path": "/orders",
+              "tag": "order",
+              "summary": "Create Order"
+            },
+            {
+              "method": "DELETE",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Delete Order"
+            },
+            {
+              "method": "GET",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Get Order"
+            },
+            {
+              "method": "PATCH",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Update Order"
+            }
+          ],
+          "tool_call_id": "call_01_cXxMSquZFFpsSbk0AXIA8704",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:11:02.486014Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-21T09:11:02.486812Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-8202866cc9154fe9b82ff0a20f3aceeb，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297de-5b6c-76a6-b126-57ff6d7efab8",
+      "conversation_id": "01a297de-5b6c-76a6-b126-5800f77d4478",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Now let me get endpoint specs for order endpoints and account delete.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"GET\", \"path\": \"/orders\"}",
+          "tool_call_id": "call_00_HAQ9WTWykFbrFu3XScgC5948",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"POST\", \"path\": \"/orders\"}",
+          "tool_call_id": "call_01_ajjfWUyOEgIpya11u2PF9737",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"DELETE\", \"path\": \"/accounts/{id}\"}",
+          "tool_call_id": "call_02_zzkoacaTRq3jUgCvGOM33354",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"GET\", \"path\": \"/orders/{id}\"}",
+          "tool_call_id": "call_03_AE5tmiFJOh84TNyHsYi28799",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 4038,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 1920,
+        "output_tokens": 219,
+        "output_reasoning_tokens": 13,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 1920,
+          "prompt_cache_miss_tokens": 2118,
+          "reasoning_tokens": 13
+        },
+        "cost": "0.00090972"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:11:03.255406Z",
+      "request_timestamp": "2026-12-21T09:11:02.491279Z",
+      "duration": "PT0.764886S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:11:02Z"
+      },
+      "provider_response_id": "d487c533-80df-45a6-ab1c-54e9b01a851b",
+      "finish_reason": "tool_call",
+      "run_id": "01a297de-5b6c-76a6-b126-57ff6d7efab8",
+      "conversation_id": "01a297de-5b6c-76a6-b126-5800f77d4478",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "List Orders",
+            "description": "List all orders of the current account in ascending ID order.",
+            "operationId": "list_orders_orders_get",
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "properties": {
+                                  "id": {
+                                    "type": "integer",
+                                    "title": "Id"
+                                  },
+                                  "account_id": {
+                                    "type": "integer",
+                                    "title": "Account Id"
+                                  },
+                                  "product": {
+                                    "type": "string",
+                                    "title": "Product"
+                                  },
+                                  "quantity": {
+                                    "type": "integer",
+                                    "title": "Quantity"
+                                  },
+                                  "remark": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "Remark"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "created",
+                                      "cancelled"
+                                    ],
+                                    "title": "OrderStatus"
+                                  },
+                                  "created_at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "title": "Created At"
+                                  },
+                                  "updated_at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "title": "Updated At"
+                                  }
+                                },
+                                "type": "object",
+                                "required": [
+                                  "id",
+                                  "account_id",
+                                  "product",
+                                  "quantity",
+                                  "remark",
+                                  "status",
+                                  "created_at",
+                                  "updated_at"
+                                ],
+                                "title": "OrderView"
+                              },
+                              "type": "array",
+                              "title": "Items"
+                            },
+                            "total": {
+                              "type": "integer",
+                              "title": "Total"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "items",
+                            "total"
+                          ],
+                          "title": "OrderList"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[OrderList]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              }
+            },
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ]
+          },
+          "tool_call_id": "call_00_HAQ9WTWykFbrFu3XScgC5948",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:11:03.267133Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "Create Order",
+            "operationId": "create_order_orders_post",
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "product": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "title": "Product"
+                      },
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 99.0,
+                        "minimum": 1.0,
+                        "title": "Quantity"
+                      },
+                      "remark": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Remark"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "product",
+                      "quantity"
+                    ],
+                    "title": "OrderCreate"
+                  }
+                }
+              },
+              "required": true
+            },
+            "responses": {
+              "201": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            },
+                            "product": {
+                              "type": "string",
+                              "title": "Product"
+                            },
+                            "quantity": {
+                              "type": "integer",
+                              "title": "Quantity"
+                            },
+                            "remark": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Remark"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "created",
+                                "cancelled"
+                              ],
+                              "title": "OrderStatus"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "account_id",
+                            "product",
+                            "quantity",
+                            "remark",
+                            "status",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "OrderView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[OrderView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            },
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ]
+          },
+          "tool_call_id": "call_01_ajjfWUyOEgIpya11u2PF9737",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:11:03.274825Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "account"
+            ],
+            "summary": "Delete Account",
+            "description": "Soft-delete the account and revoke all of its tokens. Existing orders are retained.",
+            "operationId": "delete_account_accounts__id__delete",
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ],
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "title": "Id"
+                }
+              }
+            ],
+            "responses": {
+              "204": {
+                "description": "Successful Response"
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "account_not_found: Account does not exist or is not the current account.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_02_zzkoacaTRq3jUgCvGOM33354",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:11:03.282478Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "Get Order",
+            "operationId": "get_order_orders__id__get",
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ],
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "title": "Id"
+                }
+              }
+            ],
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            },
+                            "product": {
+                              "type": "string",
+                              "title": "Product"
+                            },
+                            "quantity": {
+                              "type": "integer",
+                              "title": "Quantity"
+                            },
+                            "remark": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Remark"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "created",
+                                "cancelled"
+                              ],
+                              "title": "OrderStatus"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "account_id",
+                            "product",
+                            "quantity",
+                            "remark",
+                            "status",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "OrderView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[OrderView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "order_not_found: Order does not exist.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_03_AE5tmiFJOh84TNyHsYi28799",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:11:03.290800Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-21T09:11:03.291816Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-8202866cc9154fe9b82ff0a20f3aceeb，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297de-5b6c-76a6-b126-57ff6d7efab8",
+      "conversation_id": "01a297de-5b6c-76a6-b126-5800f77d4478",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Key finding: DELETE /accounts/{id} description: \"Soft-delete the account and revoke all of its tokens. Existing orders are retained.\" And 401 description on orders: \"invalid_token: token invalid or revoked.\"\n\nSo after deleting account, the old token is revoked → 401 invalid_token. This is specified in OpenAPI, so it can be asserted (not confirmation_note).\n\nExisting last case (position 11) is 删除账号 with token {{token}} → 204. After that, the token is revoked. So new cases should be inserted after position 11 (df9035ac-...), appended at end.\n\nRequested: \"补测账号删除后用旧 token 操作订单\" — test old token operating orders after account deletion. Which order operations? GET /orders (list), POST /orders (create), GET /orders/{id}, PATCH, DELETE. Existing order_id was deleted at position 9 (deleted order → 404 order_not_found). Wait position 9 deleted order_id, position 10 checked 404 order_not_found. So order_id no longer exists. Using it with revoked token: 401 should take precedence over 404 since auth runs first. That's a valid test but precedence may need confirmation... Actually auth dependency runs before handler lookup, so 401 invalid_token. Hmm, is that documented? The 401 description says token invalid or revoked. 404 order_not_found: order does not exist. Precedence between 401 and 404 is not documented explicitly. But standard: authentication first. I could assert 401 invalid_token for GET /orders/{id} with the deleted order_id — hmm, this tests combination of revoked token and nonexistent order. That would need confirmation on precedence. Better: create a fresh order in prerequisite? But token is revoked after deletion so we can't create a new order with that token.\n\nAlternative: create a prerequisite case before deleting account: create a second order with the token, extracting order_id2. Then delete account, then test old token GET /orders/{order_id2} → 401 invalid_token, PATCH /orders/{order_id2} → 401, DELETE /orders/{order_id2} → 401, GET /orders → 401, POST /orders → 401.\n\nBut wait, existing \"删除账号\" case is at position 11, and deletes the account. If I need an order that still exists when testing with revoked token, I must add prerequisite order creation before position 11 (insert_after \"02ab69b4...\"? Actually the last order-affecting operation before delete order is position 6). Insert a create-order case after position 6 (\"859415bf-4eda-4627-bb7d-557db9f77885\", 查询修改后的订单), before 无 token 下单? But wait — existing case \"获取订单列表\" at position 4 asserts data.total == 1. If I create a second order after position 6, no existing assertion on total is affected. Good. Also existing \"删除后查单\" position 10 uses order_id — unaffected.\n\nHmm, but also should the prerequisite order be cleaned? After account deleted, orders are retained (soft delete). The order_id2 isn't deleted — retained per spec. Should we add cleanup? Orders of deleted account are retained; we can't delete them with the revoked token. So no cleanup possible. Fine — mention in notes. Actually since this is a soft-delete and the account is gone, leaving an order is expected per spec.\n\nAlso must not overwrite existing extract vars: use new var names: order_id2.\n\nAlso need to consider the alternative: test operations using the deleted order_id (existing order_id) — tests 401 precedence over 404 which isn't documented → needs confirmation. Maybe include one such case with needs_confirmation as a probe? The instruction says \"文档未说明的行为写入 confirmation_note，标 needs_confirmation，不对该行为下断言\". So if I include a case whose expected outcome is undocumented, I should mark needs_confirmation and not assert. But an executable case without assertion... could be minimal (no assertions). Hmm, better to avoid ambiguous cases, or include one with needs_confirmation flag and no status assertion? That seems odd. I'll focus on well-documented cases using a live order (order_id2).\n\nWait, also: does GET /orders with revoked token → 401 invalid_token: documented by 401 description \"invalid_token: token invalid or revoked\". Yes.\n\nFor PATCH /orders/{id} and DELETE /orders/{id}, need specs to confirm 401 codes exist. Let me fetch them.\n\nAlso consider: 422 vs 401 precedence? Not needed.\n\nAlso consider whether new account registration after deletion would also be relevant — not requested.\n\nLet me fetch PATCH and DELETE order specs.\n\nAlso think about whether there's another consideration: should the prerequisite order be created with the token while account still exists? Yes.\n\nWhere to insert? \"新建资源应放在依赖已有资源数量的断言之后\" — the total==1 assertion is at position 4; position 6 is after that. So insert prerequisite order create after position 6 (859415bf...), i.e., insert_after \"859415bf-4eda-4627-bb7d-557db9f77885\". Then the revoked-token cases appended after position 11 (last case, df9035ac). Use insert_after \"df9035ac-1f70-44cb-a3c7-dba40c24507e\" for the first, then subsequent insert_after previous keys (keys of my batch).\n\nWait — but the prerequisite create order body: product \"pen\", quantity 2 (different from book). Assertions: 201, data.id exists, data.quantity == 2, data.status == \"created\", data.product == \"pen\", data.remark == null, data.account_id == {{account_id}}. Extract order_id2 from data.id.\n\nHmm, but should prerequisite also confirm the order exists via GET? Not necessary; creation 201 suffices. But could add for clarity? Keep minimal — maybe verify with GET after creation? The subsequent revoked-token GET asserts 401 so order existence matters; if create succeeded, order exists. Fine.\n\nNow the deleted-account cases, ordered:\n1. 旧 token 查询订单列表 → 401 invalid_token (+ WWW-Authenticate? response header; assertions only support status/json. Can't assert headers — assertions only status_eq/json_eq/json_exists. Skip.)\n2. 旧 token 下单 → 401 invalid_token\n3. 旧 token 查单（存在订单 order_id2）→ 401 invalid_token\n4. 旧 token 修改订单 → 401 invalid_token\n5. 旧 token 删除订单 → 401 invalid_token\n\nAlso maybe confirm order retained after account deletion? Can't observe without valid token — logging in again with deleted account presumably fails, undocumented. Skip; but \"Existing orders are retained\" is documented. Could we verify? Need another token. No other account. Skip.\n\nActually could add a case: 删除账号后无法再登录（旧账号凭证）→ undocumented status code (OpenAPI for /auth/login?). Let me check login spec — it might document 401 invalid_credentials. That would be a nice extra but not requested; user asked specifically old token operating orders. Maybe include login check as it confirms revocation? Not requested; keep focused but maybe valuable. I'll skip to avoid scope creep, or check spec quickly.\n\nLet's fetch PATCH /orders/{id}, DELETE /orders/{id}, and POST /auth/login.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"PATCH\", \"path\": \"/orders/{id}\"}",
+          "tool_call_id": "call_00_Q3Xe3XEAN8XWsvovScyo6137",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"DELETE\", \"path\": \"/orders/{id}\"}",
+          "tool_call_id": "call_01_v1nUfrEjO2ind4ocTFOH5009",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"POST\", \"path\": \"/auth/login\"}",
+          "tool_call_id": "call_02_Q1ksWJbL9f9zgqMuwfr07604",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 6337,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 4224,
+        "output_tokens": 1759,
+        "output_reasoning_tokens": 1599,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 4224,
+          "prompt_cache_miss_tokens": 2113,
+          "reasoning_tokens": 1599
+        },
+        "cost": "0.002770044"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:11:09.775869Z",
+      "request_timestamp": "2026-12-21T09:11:03.297187Z",
+      "duration": "PT6.479374S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:11:03Z"
+      },
+      "provider_response_id": "629967c1-209f-42e5-961f-9a4d441c29aa",
+      "finish_reason": "tool_call",
+      "run_id": "01a297de-5b6c-76a6-b126-57ff6d7efab8",
+      "conversation_id": "01a297de-5b6c-76a6-b126-5800f77d4478",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "Update Order",
+            "operationId": "update_order_orders__id__patch",
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ],
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "title": "Id"
+                }
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 99.0,
+                        "minimum": 1.0,
+                        "title": "Quantity"
+                      },
+                      "remark": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Remark"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "created",
+                          "cancelled"
+                        ],
+                        "title": "OrderStatus"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "minProperties": 1,
+                    "title": "OrderPatch"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            },
+                            "product": {
+                              "type": "string",
+                              "title": "Product"
+                            },
+                            "quantity": {
+                              "type": "integer",
+                              "title": "Quantity"
+                            },
+                            "remark": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Remark"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "created",
+                                "cancelled"
+                              ],
+                              "title": "OrderStatus"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "account_id",
+                            "product",
+                            "quantity",
+                            "remark",
+                            "status",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "OrderView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[OrderView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "order_not_found: Order does not exist.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_00_Q3Xe3XEAN8XWsvovScyo6137",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:11:09.786425Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "Delete Order",
+            "operationId": "delete_order_orders__id__delete",
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ],
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "title": "Id"
+                }
+              }
+            ],
+            "responses": {
+              "204": {
+                "description": "Successful Response"
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "order_not_found: Order does not exist.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_01_v1nUfrEjO2ind4ocTFOH5009",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:11:09.791684Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "account"
+            ],
+            "summary": "Login",
+            "operationId": "login_auth_login_post",
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "email": {
+                        "type": "string",
+                        "maxLength": 254,
+                        "format": "email",
+                        "title": "Email"
+                      },
+                      "password": {
+                        "type": "string",
+                        "title": "Password"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "email",
+                      "password"
+                    ],
+                    "title": "Login"
+                  }
+                }
+              },
+              "required": true
+            },
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "access_token": {
+                              "type": "string",
+                              "title": "Access Token"
+                            },
+                            "token_type": {
+                              "type": "string",
+                              "const": "bearer",
+                              "title": "Token Type",
+                              "default": "bearer"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "access_token",
+                            "account_id"
+                          ],
+                          "title": "TokenView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[TokenView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "invalid_credentials: Invalid email or password.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_02_Q1ksWJbL9f9zgqMuwfr07604",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:11:09.799018Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-21T09:11:09.800042Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-8202866cc9154fe9b82ff0a20f3aceeb，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297de-5b6c-76a6-b126-57ff6d7efab8",
+      "conversation_id": "01a297de-5b6c-76a6-b126-5800f77d4478",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Now design the drafts.\n\nPrerequisite: 创建第二笔订单（保留用于删除账号后的旧 token 校验）\n- insert_after: \"859415bf-4eda-4627-bb7d-557db9f77885\" (position 6, 查询修改后的订单), which is after the total==1 assertion (position 4) and after 取消订单 (position 5). Fine.\n- key: order_prereq_second_order\n- method POST /orders, header Authorization Bearer {{token}}, body {product: \"pen\", quantity: 2}\n- extract: order_id2 ← data.id (required true)\n- assertions: 201; data.product == \"pen\"; data.quantity == 2; data.status == \"created\"; data.remark == null; data.account_id == {{account_id}}; json_exists data.id; json_exists data.created_at; json_not_exists data.password? no. Let's keep schema-relevant: required fields exist: id, account_id, product, quantity, remark, status, created_at, updated_at → assert json_exists for created_at/updated_at maybe. Keep concise: status 201, product, quantity, status=created, remark=null, account_id, and json_exists data.id, data.created_at, data.updated_at.\n- is_prerequisite: true\n\nThen after account deletion (last case df9035ac), the revoked-token cases appended:\n\nCase A: 账号删除后旧 token 查询订单列表 → GET /orders, Authorization Bearer {{token}}, expect 401, error.code == invalid_token.\ninsert_after: \"df9035ac-1f70-44cb-a3c7-dba40c24507e\"\n\nCase B: 账号删除后旧 token 下单 → POST /orders with valid body {product:\"book\",quantity:1} → 401 invalid_token. (body valid so 422 not triggered.)\ninsert_after: new key prev\n\nCase C: 账号删除后旧 token 查单（存在订单）→ GET /orders/{order_id2} → 401 invalid_token.\nCase D: 账号删除后旧 token 修改订单 → PATCH /orders/{order_id2} body {remark:\"after delete\"} → 401 invalid_token.\nCase E: 账号删除后旧 token 删除订单 → DELETE /orders/{order_id2} → 401 invalid_token.\n\nAlso, verify order retained after revocation? Can't verify via revoked token. Could add confirmation probe case: 使用已删除账号重新登录 — login spec documents 401 invalid_credentials only for invalid email/password; deleted account login behavior undocumented. But it might be documented? \"Soft-delete the account\" — login behavior not specified. If we include it, needs_confirmation with no assertions. Hmm, user asked for old token operations on orders, not login. I'll skip login case, but mention in summary.\n\nAlso worth including: 账号删除后旧 token 查单（已删除订单 order_id）→ 401 vs 404 precedence undocumented → confirmation_note, no status assertion. Should I? Might be valuable but adds a case whose expected outcome is undocumented; instruction: write to confirmation_note, mark needs_confirmation, don't assert. So case with no assertions - just execute and note. It's allowed (assertions array can be empty). I think including one such probe is reasonable and demonstrates handling of undocumented precedence. But it also has cleanup implication: none.\n\nHmm, does an unasserted case have value? It records a confirmation item. I'll include one: \"账号删除后旧 token 访问已删除订单（401/404 优先级待确认）\" with no assertions, needs_confirmation true. Path: GET /orders/{{order_id}}. Actually that checks both revoked token + deleted order. Fine.\n\nWait: check whether the \"已删除订单\" order_id still exists? It was deleted at position 9. So could be 404 order_not_found if order lookup precedes auth; or 401 invalid_token. Undocumented → needs_confirmation, no assertions.\n\nAlso consider `data` id types: integer. order_id2 extract from data.id.\n\nCovered points: list existing coverage:\n- POST /orders 创建订单（正常路径、quantity=1）→ a54c7d7b\n- GET /orders 列表 total=1 → e1e9d54d\n- PATCH /orders/{id} 200 → 02ab69b4\n- GET /orders/{id} 200 → 8387a9d9, 859415bf\n- POST /orders 401 missing_token → 05aa1612\n- GET /orders/{id} 401 invalid_token（伪造 token）→ b85feea2\n- DELETE /orders/{id} 204 → dd27154f\n- GET 404 order_not_found → f91ee788\n- DELETE /accounts/{id} 204 → df9035ac\n\nCovered array entries require case_id uuid — covered points reference existing cases. Good.\n\nNow write drafts JSON.\n\nEnsure no data validation gaps: for revoked-token cases, headers Authorization. For POST /orders with revoked token, body product \"book\", quantity 1 (valid per schema: product minLength 1/maxLength 64, quantity 1..99). Use {{run_id}}? product could be \"book-{{run_id}}\"? Existing uses \"book\". Since no creation occurs (401), keep \"book\". Fine.\n\nFor prerequisite order, product \"pen-{{run_id}}\"? product maxLength 64 — \"pen-{{run_id}}\" length could exceed 64 if run_id long, but typically run_id is short uuid-ish. Existing uses plain strings. Keep \"pen\" simple to avoid maxLength risk. Actually using unique data isn't needed here for product; orders are per-account anyway. Use \"pen\".\n\nPATCH body for revoked case: {\"remark\":\"删除账号后修改尝试\"} — remark maxLength 200, minProperties 1 satisfied.\n\nLet's produce final result.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "content": "核对完成。关键依据：`DELETE /accounts/{id}` 的 `description` 明确“Soft-delete the account and revoke all of its tokens. Existing orders are retained.”，并且所有订单操作的 401 响应说明为 `invalid_token: token invalid or revoked`。因此，账号删除后旧 token 操作订单应返回 401 `invalid_token`，这一点有文档依据，可以断言；但“已删除订单同时遇到已吊销 token 时 401 与 404 的优先级”文档未说明，只作为待确认的检查用例，不下断言。\n\n另按你的要求，现有唯一订单 `order_id` 已在 uuid `dd27154f` 中被删除，如果需要在账号删除后干净地验证订单读取、修改和删除操作，就需要在“删除账号”前预置第二笔仍存在的订单，也就是单建 is_prerequisite 前置用例，放在依赖已有资源数量断言（列表 `total=1`）之后、删除账号之前；之后所有越权操作用例追加在删除账号之后。",
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "citations": null,
+          "part_kind": "text"
+        },
+        {
+          "tool_name": "final_result",
+          "args": "{\"summary\": \"补测“账号删除后旧 token 操作订单”。OpenAPI 明确 DELETE /accounts/{id} 为软删除并吊销全部 token（Soft-delete the account and revoke all of its tokens. Existing orders are retained.），且各订单接口 401 说明含 “invalid_token: token invalid or revoked”，故对列表、下单、查单、改单、删单五种操作断言 401 + error.code=invalid_token。因原 order_id 已在用例 dd27154f 被删除，先在“删除账号”之前插入一条 is_prerequisite 前置用例创建第二笔订单（新变量 order_id2，不覆写已有 extract 变量），该位置在列表 total=1 断言之后，不影响既有断言；所有使用旧 token 的用例追加在删除账号（结束位）之后，变量沿用 {{token}}/{{account_id}}/{{run_id}}，未新增账号或可清理资源（订单按文档在账号软删除后保留，且旧 token 已失效无法清理）。另外“已吊销 token 访问已删除订单时 401 与 404 的优先级”文档未说明，仅作探针用例并标注 needs_confirmation，不下断言。\", \"covered\": [{\"point\": \"POST /orders 创建订单成功（201，quantity=1，提取 order_id）\", \"case_id\": \"a54c7d7b-7a45-4a93-b077-c8d0b8480def\"}, {\"point\": \"GET /orders 列表成功（data.total=1 与 items[0].id 断言）\", \"case_id\": \"e1e9d54d-11f8-4b70-a355-80721c26f273\"}, {\"point\": \"GET /orders/{id} 查询订单成功（200，含 account_id/status/remark 字段）\", \"case_id\": \"8387a9d9-c2fb-4925-9079-49509554264f\"}, {\"point\": \"GET /orders/{id} 查询修改后订单成功（200，status=cancelled、remark）\", \"case_id\": \"859415bf-4eda-4627-bb7d-557db9f77885\"}, {\"point\": \"POST /orders 无 token → 401 missing_token\", \"case_id\": \"05aa1612-381e-42b2-9fad-70550202d567\"}, {\"point\": \"GET /orders/{id} 伪造 token → 401 invalid_token（非吊销场景）\", \"case_id\": \"b85feea2-d1f2-4729-8ef2-06150efa3d0b\"}, {\"point\": \"PATCH /orders/{id} 修改订单成功（200，remark/status 断言）\", \"case_id\": \"02ab69b4-0a3f-4237-852a-c27c656c200f\"}, {\"point\": \"DELETE /orders/{id} 删除订单成功（204）\", \"case_id\": \"dd27154f-b1f1-41c0-8e58-cee7f4ed6ab0\"}, {\"point\": \"GET /orders/{id} 删除后查询 → 404 order_not_found\", \"case_id\": \"f91ee788-4647-40f8-9be5-6099d9e54dd6\"}, {\"point\": \"DELETE /accounts/{id} 删除账号成功（204，吊销 token 起点）\", \"case_id\": \"df9035ac-1f70-44cb-a3c7-dba40c24507e\"}], \"drafts\": [{\"key\": \"order_prereq_second_order\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"859415bf-4eda-4627-bb7d-557db9f77885\", \"case\": {\"id\": null, \"title\": \"【前置】再下一单并提取第二笔订单 ID\", \"method\": \"POST\", \"path\": \"/orders\", \"path_params\": {}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"pen\", \"quantity\": 2}, \"extract\": [{\"var\": \"order_id2\", \"path\": \"data.id\", \"required\": true}], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 201}, {\"type\": \"json_eq\", \"path\": \"data.product\", \"expected\": \"pen\"}, {\"type\": \"json_eq\", \"path\": \"data.quantity\", \"expected\": 2}, {\"type\": \"json_eq\", \"path\": \"data.status\", \"expected\": \"created\"}, {\"type\": \"json_eq\", \"path\": \"data.remark\", \"expected\": null}, {\"type\": \"json_eq\", \"path\": \"data.account_id\", \"expected\": \"{{account_id}}\"}, {\"type\": \"json_exists\", \"path\": \"data.id\"}, {\"type\": \"json_exists\", \"path\": \"data.created_at\"}, {\"type\": \"json_exists\", \"path\": \"data.updated_at\"}], \"notes\": \"为后续“账号删除后用旧 token 操作订单”准备一笔仍存在的订单（原 order_id 已在“删除订单”用例中删除）。使用新变量 order_id2，不覆写已有提取变量。位置在列表 total=1 断言之后，不影响既有数量断言。\"}, \"coverage\": \"POST /orders 201 响应 OrderView 必填字段（id/account_id/product/quantity/remark/status/created_at/updated_at）与 order_id2 提取，作为吊销 token 场景的数据前置\", \"basis\": \"POST /orders 请求体 schema OrderCreate：product 为 string、minLength=1、maxLength=64（取值 \\\"pen\\\" 合法），quantity 为 integer、minimum=1、maximum=99（取值 2 合法）；201 响应 DataResponse[OrderView] 中 OrderView required=[id,account_id,product,quantity,remark,status,created_at,updated_at]，status enum=[created,cancelled] 缺省为 created，remark anyOf[string,null]。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": true}, {\"key\": \"revoked_token_list_orders\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"df9035ac-1f70-44cb-a3c7-dba40c24507e\", \"case\": {\"id\": null, \"title\": \"账号删除后用旧 token 查询订单列表\", \"method\": \"GET\", \"path\": \"/orders\", \"path_params\": {}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"body\": null, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 401}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"invalid_token\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}], \"notes\": \"紧接“删除账号”(204) 之后执行，验证账号软删除后其 token 被吊销，旧 token 访问订单列表被拒。\"}, \"coverage\": \"GET /orders 在 token 已吊销（账号删除）后返回 401 invalid_token，响应体含 error.code 与 error.message\", \"basis\": \"GET /orders 401 响应 description：missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked；401 响应 schema ErrorResponse required=[error]，error required=[code,message]。DELETE /accounts/{id} description：Soft-delete the account and revoke all of its tokens. Existing orders are retained.\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"revoked_token_create_order\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"revoked_token_list_orders\", \"case\": {\"id\": null, \"title\": \"账号删除后用旧 token 下单\", \"method\": \"POST\", \"path\": \"/orders\", \"path_params\": {}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"book\", \"quantity\": 1}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 401}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"invalid_token\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}], \"notes\": \"请求体本身满足 OrderCreate 约束（product 长度 1、quantity 在 1..99 内），排除 422 干扰；预期先由鉴权拒绝，不新建订单。\"}, \"coverage\": \"POST /orders 在 token 已吊销后返回 401 invalid_token（而非 201/422）\", \"basis\": \"POST /orders 401 响应 description：invalid_token: token invalid or revoked；请求体 schema OrderCreate required=[product,quantity]，product minLength=1/maxLength=64，quantity minimum=1/maximum=99；DELETE /accounts/{id} description：revoke all of its tokens。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"revoked_token_get_order\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"revoked_token_create_order\", \"case\": {\"id\": null, \"title\": \"账号删除后用旧 token 查询仍存在的订单\", \"method\": \"GET\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id2}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"body\": null, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 401}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"invalid_token\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}], \"notes\": \"目标订单 order_id2 在账号删除前创建且未被删除，按文档会在账号软删除后保留，因此此用例单独验证“token 已吊销”这一原因导致的拒绝。\"}, \"coverage\": \"GET /orders/{id} 对存在订单在 token 已吊销后返回 401 invalid_token（而非 200 或 404）\", \"basis\": \"GET /orders/{id} 401 响应 description：invalid_token: token invalid or revoked；404 description：order_not_found: Order does not exist（本用例订单存在，故不适用 404）；DELETE /accounts/{id} description：Soft-delete the account and revoke all of its tokens. Existing orders are retained.\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"revoked_token_patch_order\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"revoked_token_get_order\", \"case\": {\"id\": null, \"title\": \"账号删除后用旧 token 修改订单\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id2}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"remark\": \"账号删除后修改尝试\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 401}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"invalid_token\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}], \"notes\": \"请求体满足 OrderPatch 约束（minProperties=1，remark 长度远小于 200），确保失败原因是 token 已吊销。\"}, \"coverage\": \"PATCH /orders/{id} 在 token 已吊销后返回 401 invalid_token，订单不被修改\", \"basis\": \"PATCH /orders/{id} 401 description：invalid_token: token invalid or revoked；请求体 schema OrderPatch：minProperties=1，remark maxLength=200，quantity 1..99，status enum=[created,cancelled]；DELETE /accounts/{id} description：revoke all of its tokens。\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"revoked_token_delete_order\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"revoked_token_patch_order\", \"case\": {\"id\": null, \"title\": \"账号删除后用旧 token 删除订单\", \"method\": \"DELETE\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id2}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"body\": null, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 401}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"invalid_token\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}], \"notes\": \"预期返回 401 而非 204，故文档所述“Existing orders are retained”在此不被破坏；用例后不再追加清理步骤（旧 token 已失效，无法删除订单）。\"}, \"coverage\": \"DELETE /orders/{id} 在 token 已吊销后返回 401 invalid_token 且不产生 204 副作用\", \"basis\": \"DELETE /orders/{id} 204 仅对应成功响应，401 description：invalid_token: token invalid or revoked；DELETE /accounts/{id} description：Soft-delete the account and revoke all of its tokens. Existing orders are retained.\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false}, {\"key\": \"revoked_token_on_deleted_order_probe\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"revoked_token_delete_order\", \"case\": {\"id\": null, \"title\": \"账号删除后用旧 token 访问已删除订单（401/404 优先级待确认）\", \"method\": \"GET\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"body\": null, \"extract\": [], \"assertions\": [], \"notes\": \"探针用例，不写断言。order_id 已在“删除订单”用例中被删除，且账号已删除导致 token 被吊销：既满足 404 order_not_found 条件，也满足 401 invalid_token 条件。OpenAPI 未规定两者优先级，故此用例仅记录实际响应，待确认后再补断言。\"}, \"coverage\": \"探针：token 已吊销且目标订单不存在时 GET /orders/{id} 返回 401 invalid_token 还是 404 order_not_found\", \"basis\": \"GET /orders/{id} 401 description：invalid_token: token invalid or revoked；404 description：order_not_found: Order does not exist；DELETE /accounts/{id} description：Soft-delete the account and revoke all of its tokens. 两处文档均未说明同一请求同时命中 401 与 404 条件时的优先级，亦未说明已删除订单的鉴权检查顺序。\", \"needs_confirmation\": true, \"confirmation_note\": \"需确认：当 Bearer token 已因账号删除被吊销、同时路径 id 指向已删除订单时，GET /orders/{id} 应返回 401（invalid_token）还是 404（order_not_found）。确认前本用例不设任何状态码/字段断言。\", \"is_prerequisite\": false}]}",
+          "tool_call_id": "call_00_2EaD0NqzWi8W0eQJe10i2098",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 9668,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 8064,
+        "output_tokens": 5046,
+        "output_reasoning_tokens": 1274,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 8064,
+          "prompt_cache_miss_tokens": 1604,
+          "reasoning_tokens": 1274
+        },
+        "cost": "0.006584784"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:11:24.283532Z",
+      "request_timestamp": "2026-12-21T09:11:09.805730Z",
+      "duration": "PT14.478348S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:11:09Z"
+      },
+      "provider_response_id": "33c00851-02e2-43f4-bb32-06ab394790a0",
+      "finish_reason": "tool_call",
+      "run_id": "01a297de-5b6c-76a6-b126-57ff6d7efab8",
+      "conversation_id": "01a297de-5b6c-76a6-b126-5800f77d4478",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "final_result",
+          "content": "Final result processed.",
+          "tool_call_id": "call_00_2EaD0NqzWi8W0eQJe10i2098",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:11:24.300376Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return"
+        }
+      ],
+      "timestamp": "2026-12-21T09:11:24.300492Z",
+      "instructions": null,
+      "kind": "request",
+      "run_id": "01a297de-5b6c-76a6-b126-57ff6d7efab8",
+      "conversation_id": "01a297de-5b6c-76a6-b126-5800f77d4478",
+      "metadata": null,
+      "state": "complete"
+    }
+  ],
+  "usage": {
+    "input_tokens": 21990,
+    "cache_write_tokens": 0,
+    "cache_write_1h_tokens": 0,
+    "cache_read_tokens": 15872,
+    "output_tokens": 7094,
+    "output_reasoning_tokens": 2897,
+    "input_audio_tokens": 0,
+    "cache_audio_read_tokens": 0,
+    "output_audio_tokens": 0,
+    "audio_seconds": 0.0,
+    "details": {
+      "prompt_cache_hit_tokens": 15872,
+      "prompt_cache_miss_tokens": 6118,
+      "reasoning_tokens": 2897
+    },
+    "cost": "0.010443432",
+    "requests": 4,
+    "tool_calls": 9
+  }
+}

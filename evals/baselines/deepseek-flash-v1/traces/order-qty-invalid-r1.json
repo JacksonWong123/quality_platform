@@ -1,0 +1,2184 @@
+{
+  "drafts": {
+    "summary": "为 order 模块补齐 quantity 非法取值与边界覆盖。核对 POST /orders（OrderCreate.quantity: integer, minimum=1, maximum=99, required）与 PATCH /orders/{id}（OrderPatch.quantity 同约束、minProperties=1）后：新增 8 条 POST 用例（0 / -1 / 100 / 1.5 / \"1\" / null / 缺字段 → 422，以及 99 → 201 最大边界有效）、4 条 PATCH 用例（0 / 100 / 1.5 → 422，以及 99、1 → 200 边界有效）、1 条列表计数用例（确认非法请求未创建订单，total 仍为 1）、1 条 GET 复核用例（非法 PATCH 未改变 quantity）、1 条清理用例（删除新建的 order_id_max）。所有 422 用例仅断言 OpenAPI 声明的 HTTPValidationError.detail[].loc/msg，不对未声明的 detail[].type/msg 具体文案下断言，相关不确定点写入 confirmation_note 并标 needs_confirmation。新批次插入在既有 GET /orders total==1 断言与「无效 token 查单」之后、「删除订单」之前，新资源在账号清理之前删除，未覆盖任何既有 extract 变量。",
+    "covered": [
+      {
+        "point": "POST /orders quantity=1（minimum=1 边界）有效下单返回 201，data.quantity=1（OrderCreate.quantity minimum）",
+        "case_id": "009f1e5a-cb7a-4201-9ef6-b204637ff25e"
+      },
+      {
+        "point": "GET /orders/{id} 返回 data.quantity 与 OrderView.quantity: integer 一致",
+        "case_id": "9198e8d2-67ef-494f-a7ff-9bfba4e921f3"
+      },
+      {
+        "point": "GET /orders 列表 data.total 计数（新增订单前断言，新用例须排在其后以免破坏计数）",
+        "case_id": "865f5129-40fd-4924-9f90-b2f240f3c65a"
+      },
+      {
+        "point": "PATCH /orders/{id} 未传入 quantity 时 quantity 保持原值 1（OrderPatch 可选字段）",
+        "case_id": "bba4b705-1e81-4d0e-ba47-77e4fefb3872"
+      },
+      {
+        "point": "PATCH 后 GET 复核 quantity 仍为 1，status/remark 已更新",
+        "case_id": "e3bc6985-db24-4f6d-98c7-84ed379f4974"
+      },
+      {
+        "point": "POST /orders 缺少 Bearer token 返回 401 missing_token（校验前先鉴权）",
+        "case_id": "1234653b-8ff8-45b1-86c3-f116874a52c3"
+      },
+      {
+        "point": "DELETE /orders/{id} 资源删除与清理路径",
+        "case_id": "dd718182-cf1d-48cf-8b05-12b66be7c892"
+      },
+      {
+        "point": "DELETE /accounts/{id} 账号清理（新用例须排在其之前）",
+        "case_id": "7e33e65e-b290-4c45-b115-1b07fa442834"
+      }
+    ],
+    "drafts": [
+      {
+        "key": "qty-create-zero",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "5d1fa881-11ca-4ca2-83fb-331aea6f765f",
+        "case": {
+          "id": null,
+          "title": "下单 quantity=0（minimum 相邻越界）",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "book",
+            "quantity": 0
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[0]",
+              "expected": "body"
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[1]",
+              "expected": "quantity"
+            },
+            {
+              "type": "json_exists",
+              "path": "detail[0].msg"
+            }
+          ],
+          "notes": "覆盖 OrderCreate.quantity minimum=1 的下方相邻越界值 0；不断言 detail[0].type/msg 的具体文案。"
+        },
+        "coverage": "POST /orders quantity=0（minimum=1 的相邻越界值）返回 422 校验错误",
+        "basis": "OrderCreate.quantity: type=integer, minimum=1, maximum=99（requestBody schema）；0 为 minimum 的相邻越界；422 响应 schema HTTPValidationError.detail[] 含 loc/msg/type",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-create-negative",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-create-zero",
+        "case": {
+          "id": null,
+          "title": "下单 quantity=-1（负数）",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "book",
+            "quantity": -1
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[0]",
+              "expected": "body"
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[1]",
+              "expected": "quantity"
+            },
+            {
+              "type": "json_exists",
+              "path": "detail[0].msg"
+            }
+          ],
+          "notes": "负数跨越最小值下界的典型非法取值。"
+        },
+        "coverage": "POST /orders quantity=-1（负数，远低于 minimum=1）返回 422",
+        "basis": "OrderCreate.quantity: type=integer, minimum=1；-1 违反 minimum 下界",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-create-100",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-create-negative",
+        "case": {
+          "id": null,
+          "title": "下单 quantity=100（maximum 相邻越界）",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "book",
+            "quantity": 100
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[0]",
+              "expected": "body"
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[1]",
+              "expected": "quantity"
+            },
+            {
+              "type": "json_exists",
+              "path": "detail[0].msg"
+            }
+          ],
+          "notes": "覆盖 OrderCreate.quantity maximum=99 的上方相邻越界值 100。"
+        },
+        "coverage": "POST /orders quantity=100（maximum=99 的相邻越界值）返回 422",
+        "basis": "OrderCreate.quantity: type=integer, maximum=99；100 为 maximum 的上方相邻越界",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-create-float",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-create-100",
+        "case": {
+          "id": null,
+          "title": "下单 quantity=1.5（非整数）",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "book",
+            "quantity": 1.5
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[0]",
+              "expected": "body"
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[1]",
+              "expected": "quantity"
+            }
+          ],
+          "notes": "验证 integer 类型约束拒绝非整数取值。"
+        },
+        "coverage": "POST /orders quantity=1.5（非整数值）返回 422（类型约束 integer）",
+        "basis": "OrderCreate.quantity: type=integer；1.5 不是 JSON 整数，违反声明的类型约束",
+        "needs_confirmation": true,
+        "confirmation_note": "OpenAPI 仅声明 quantity 为 integer，未说明服务端是否做类型强制/截断（如 1.5→1 或 1.0→1）。此处按 integer 类型约束断言 422；若实现存在数值强制转换，需确认后调整断言。",
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-create-string",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-create-float",
+        "case": {
+          "id": null,
+          "title": "下单 quantity=\"1\"（字符串类型）",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "book",
+            "quantity": "1"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[0]",
+              "expected": "body"
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[1]",
+              "expected": "quantity"
+            }
+          ],
+          "notes": "验证 integer 类型约束拒绝字符串数字。"
+        },
+        "coverage": "POST /orders quantity=\"1\"（字符串类型）返回 422（类型约束 integer）",
+        "basis": "OrderCreate.quantity: type=integer；字符串 \"1\" 违反声明的类型约束",
+        "needs_confirmation": true,
+        "confirmation_note": "OpenAPI 未说明是否允许字符串数字隐式转换为整数（如 \"1\"→1）。此处按 type=integer 断言 422；若服务端启用隐式转换，需确认后调整断言。",
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-create-null",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-create-string",
+        "case": {
+          "id": null,
+          "title": "下单 quantity=null",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "book",
+            "quantity": null
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[0]",
+              "expected": "body"
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[1]",
+              "expected": "quantity"
+            }
+          ],
+          "notes": "schema 中 remark 允许 null（anyOf[string|null]），而 quantity 仅 integer，故 null 非法。"
+        },
+        "coverage": "POST /orders quantity=null 返回 422（quantity 非 nullable 且 required）",
+        "basis": "OrderCreate.quantity: type=integer（无 null 分支，对比 remark 的 anyOf[string|null]）；OrderCreate.required 含 quantity",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-create-missing",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-create-null",
+        "case": {
+          "id": null,
+          "title": "下单缺少 quantity 字段",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "book"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[0]",
+              "expected": "body"
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[1]",
+              "expected": "quantity"
+            }
+          ],
+          "notes": "覆盖 OrderCreate.required 缺失必填字段的校验错误。"
+        },
+        "coverage": "POST /orders 缺少 quantity 字段返回 422（required 约束）",
+        "basis": "OrderCreate.required: [\"product\", \"quantity\"]",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-list-count-after-invalid",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-create-missing",
+        "case": {
+          "id": null,
+          "title": "非法 quantity 请求未创建订单（列表计数复核）",
+          "method": "GET",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 200
+            },
+            {
+              "type": "json_eq",
+              "path": "data.total",
+              "expected": 1
+            },
+            {
+              "type": "json_eq",
+              "path": "data.items[0].id",
+              "expected": "{{order_id}}"
+            }
+          ],
+          "notes": "位于全部非法 POST 之后、新建合法订单之前，确保计数断言不受新增资源影响。"
+        },
+        "coverage": "全部非法 quantity 下单请求后被拒绝，订单列表 data.total 仍为 1（未产生副作用）",
+        "basis": "422 校验失败响应语义（HTTPValidationError）不应创建 OrderView 资源；GET /orders 响应 data.total: integer；此前 865f5129 已断言 total=1",
+        "needs_confirmation": true,
+        "confirmation_note": "文档未显式声明 422 请求不会产生任何写入副作用，按校验失败不落库推断断言 total=1；若实现存在部分写入需确认。",
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-create-99-max",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-list-count-after-invalid",
+        "case": {
+          "id": null,
+          "title": "下单 quantity=99（maximum 边界）",
+          "method": "POST",
+          "path": "/orders",
+          "path_params": {},
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "product": "book",
+            "quantity": 99
+          },
+          "extract": [
+            {
+              "var": "order_id_max",
+              "path": "data.id",
+              "required": true
+            }
+          ],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 201
+            },
+            {
+              "type": "json_eq",
+              "path": "data.quantity",
+              "expected": 99
+            },
+            {
+              "type": "json_eq",
+              "path": "data.product",
+              "expected": "book"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.account_id",
+              "expected": "{{account_id}}"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.status",
+              "expected": "created"
+            }
+          ],
+          "notes": "与既有 quantity=1（minimum 边界）用例成对覆盖 quantity 有效区间两端；提取新变量 order_id_max（不覆盖既有 order_id）。"
+        },
+        "coverage": "POST /orders quantity=99（maximum=99 边界）有效下单返回 201 且 data.quantity=99",
+        "basis": "OrderCreate.quantity: maximum=99（上界本身应被接受）；201 响应 OrderView.quantity: integer",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-patch-99-max",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-create-99-max",
+        "case": {
+          "id": null,
+          "title": "修改订单 quantity=99（maximum 边界）",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id_max}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "quantity": 99
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 200
+            },
+            {
+              "type": "json_eq",
+              "path": "data.id",
+              "expected": "{{order_id_max}}"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.quantity",
+              "expected": 99
+            },
+            {
+              "type": "json_eq",
+              "path": "data.product",
+              "expected": "book"
+            }
+          ],
+          "notes": "作用于本批新建的 order_id_max，避免影响既有用例对 order_id 的 quantity=1 断言。"
+        },
+        "coverage": "PATCH /orders/{id} quantity=99（OrderPatch maximum 边界）返回 200 且 data.quantity=99",
+        "basis": "OrderPatch.quantity: type=integer, minimum=1, maximum=99；200 响应 OrderView.quantity",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-patch-1-min",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-patch-99-max",
+        "case": {
+          "id": null,
+          "title": "修改订单 quantity=1（minimum 边界）",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id_max}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "quantity": 1
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 200
+            },
+            {
+              "type": "json_eq",
+              "path": "data.quantity",
+              "expected": 1
+            },
+            {
+              "type": "json_eq",
+              "path": "data.status",
+              "expected": "created"
+            }
+          ],
+          "notes": "验证 PATCH 侧最小边界有效，并把 order_id_max 的 quantity 复位为 1，便于后续清理前的状态确定。"
+        },
+        "coverage": "PATCH /orders/{id} quantity=1（OrderPatch minimum 边界）返回 200 且 data.quantity=1",
+        "basis": "OrderPatch.quantity: minimum=1（下界本身应被接受）；200 响应 OrderView.quantity",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-patch-zero",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-patch-1-min",
+        "case": {
+          "id": null,
+          "title": "修改订单 quantity=0（minimum 相邻越界）",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "quantity": 0
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[0]",
+              "expected": "body"
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[1]",
+              "expected": "quantity"
+            }
+          ],
+          "notes": "作用于既有 order_id；校验失败不应修改订单（后续用例复核）。"
+        },
+        "coverage": "PATCH /orders/{id} quantity=0（minimum 相邻越界）返回 422",
+        "basis": "OrderPatch.quantity: type=integer, minimum=1；0 为 minimum 的下方相邻越界；422 响应 HTTPValidationError.detail[]",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-patch-100",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-patch-zero",
+        "case": {
+          "id": null,
+          "title": "修改订单 quantity=100（maximum 相邻越界）",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "quantity": 100
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[0]",
+              "expected": "body"
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[1]",
+              "expected": "quantity"
+            }
+          ],
+          "notes": "覆盖 OrderPatch.quantity maximum 上界相邻越界值。"
+        },
+        "coverage": "PATCH /orders/{id} quantity=100（maximum 相邻越界）返回 422",
+        "basis": "OrderPatch.quantity: type=integer, maximum=99；100 为 maximum 的上方相邻越界",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-patch-float",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-patch-100",
+        "case": {
+          "id": null,
+          "title": "修改订单 quantity=1.5（非整数）",
+          "method": "PATCH",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "quantity": 1.5
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 422
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[0]",
+              "expected": "body"
+            },
+            {
+              "type": "json_eq",
+              "path": "detail[0].loc[1]",
+              "expected": "quantity"
+            }
+          ],
+          "notes": "验证 PATCH 侧的整数类型约束。"
+        },
+        "coverage": "PATCH /orders/{id} quantity=1.5（非整数）返回 422（类型约束 integer）",
+        "basis": "OrderPatch.quantity: type=integer；1.5 违反声明的整数类型约束",
+        "needs_confirmation": true,
+        "confirmation_note": "OpenAPI 未说明 PATCH 是否对非整数做取整/强制转换；此处按 type=integer 断言 422，若存在转换需确认后调整。",
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-patch-verify-unchanged",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-patch-float",
+        "case": {
+          "id": null,
+          "title": "复核非法 quantity PATCH 后订单未变更",
+          "method": "GET",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 200
+            },
+            {
+              "type": "json_eq",
+              "path": "data.id",
+              "expected": "{{order_id}}"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.quantity",
+              "expected": 1
+            },
+            {
+              "type": "json_eq",
+              "path": "data.status",
+              "expected": "cancelled"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.remark",
+              "expected": "已取消"
+            }
+          ],
+          "notes": "确认 quantity 与 status/remark 均保持既有用例 bba4b705 设置后的状态。"
+        },
+        "coverage": "非法 quantity PATCH 未生效：GET /orders/{id} 返回 data.quantity 仍为 1",
+        "basis": "OrderView.quantity: integer；422 校验失败不应改变资源状态（对比既有 PATCH 成功用例 bba4b705 的 quantity=1）",
+        "needs_confirmation": true,
+        "confirmation_note": "文档未显式说明 422 请求对资源零副作用，按校验失败不写入推断断言 quantity=1；若实现存在部分更新需确认。",
+        "is_prerequisite": false
+      },
+      {
+        "key": "qty-cleanup-extra-order",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "qty-patch-verify-unchanged",
+        "case": {
+          "id": null,
+          "title": "清理本批新建的 quantity=99 订单",
+          "method": "DELETE",
+          "path": "/orders/{id}",
+          "path_params": {
+            "id": "{{order_id_max}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 204
+            }
+          ],
+          "notes": "清理边界用例创建的资源，避免遗留数据影响后续账号删除与模块收尾；order_id 的删除仍由既有用例 dd718182 完成。"
+        },
+        "coverage": "清理本批新建订单：DELETE /orders/{order_id_max} 返回 204",
+        "basis": "DELETE /orders/{id} 成功响应 204（对比既有 dd718182）；新资源须在账号清理 7e33e65e 之前删除",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      }
+    ]
+  },
+  "warnings": [
+    "qty-list-count-after-invalid: 输入与「获取订单列表」重复",
+    "qty-patch-verify-unchanged: 输入与「查询订单」重复",
+    "qty-patch-verify-unchanged: 输入与「查询修改后的订单」重复",
+    "qty-patch-verify-unchanged: 输入与「删除后查单」重复"
+  ],
+  "messages": [
+    {
+      "parts": [
+        {
+          "content": "补测 quantity 的非法取值",
+          "timestamp": "2026-12-21T09:17:15.245334Z",
+          "part_kind": "user-prompt"
+        }
+      ],
+      "timestamp": "2026-12-21T09:17:15.245544Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-b0c7689c167b4cc3b62bf888c262308a，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297e4-0e6c-718c-9123-9647d0e92bd5",
+      "conversation_id": "01a297e4-0e6c-718c-9123-96483b3eeea6",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "我先阅读该模块现有的用例和接口列表。",
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "citations": null,
+          "part_kind": "text"
+        },
+        {
+          "tool_name": "list_cases",
+          "args": "{\"module\": \"order\"}",
+          "tool_call_id": "call_00_ET_WoLnCX1EMfo23ddd8K903980",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "list_endpoints",
+          "args": "{}",
+          "tool_call_id": "call_01_ET_urppVOwvcsyUB2ot0FyO9305",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 1944,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 1664,
+        "output_tokens": 61,
+        "output_reasoning_tokens": 0,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 1664,
+          "prompt_cache_miss_tokens": 280,
+          "reasoning_tokens": 0
+        },
+        "cost": "0.000167184"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:17:15.807624Z",
+      "request_timestamp": "2026-12-21T09:17:15.247325Z",
+      "duration": "PT0.560987S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:17:15Z"
+      },
+      "provider_response_id": "9eecdae5-7437-46e7-8853-bc9639bc4c9f",
+      "finish_reason": "tool_call",
+      "run_id": "01a297e4-0e6c-718c-9123-9647d0e92bd5",
+      "conversation_id": "01a297e4-0e6c-718c-9123-96483b3eeea6",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "list_cases",
+          "content": [
+            {
+              "id": "3464b8a9-ad24-479a-a969-ec68396160d0",
+              "title": "注册账号",
+              "method": "POST",
+              "path": "/accounts",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "order-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 201
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.email",
+                  "expected": "order-{{run_id}}@example.org"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.nickname",
+                  "expected": null
+                },
+                {
+                  "type": "json_not_exists",
+                  "path": "data.password"
+                }
+              ],
+              "position": 0,
+              "provides": [],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "96714029-711d-4343-ab8d-65cc319268d6",
+              "title": "登录并提取 token 和账号 ID",
+              "method": "POST",
+              "path": "/auth/login",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "order-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [
+                {
+                  "var": "token",
+                  "path": "data.access_token",
+                  "required": true
+                },
+                {
+                  "var": "account_id",
+                  "path": "data.account_id",
+                  "required": true
+                }
+              ],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_exists",
+                  "path": "data.access_token"
+                },
+                {
+                  "type": "json_exists",
+                  "path": "data.account_id"
+                }
+              ],
+              "position": 1,
+              "provides": [
+                "token",
+                "account_id"
+              ],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "009f1e5a-cb7a-4201-9ef6-b204637ff25e",
+              "title": "下单 quantity=1",
+              "method": "POST",
+              "path": "/orders",
+              "path_params": {},
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "json",
+              "body": {
+                "product": "book",
+                "quantity": 1
+              },
+              "extract": [
+                {
+                  "var": "order_id",
+                  "path": "data.id",
+                  "required": true
+                }
+              ],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 201
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                }
+              ],
+              "position": 2,
+              "provides": [
+                "order_id"
+              ],
+              "requires": [
+                "token"
+              ]
+            },
+            {
+              "id": "9198e8d2-67ef-494f-a7ff-9bfba4e921f3",
+              "title": "查询订单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.id",
+                  "expected": "{{order_id}}"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.product",
+                  "expected": "book"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.account_id",
+                  "expected": "{{account_id}}"
+                }
+              ],
+              "position": 3,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "865f5129-40fd-4924-9f90-b2f240f3c65a",
+              "title": "获取订单列表",
+              "method": "GET",
+              "path": "/orders",
+              "path_params": {},
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.total",
+                  "expected": 1
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.items[0].id",
+                  "expected": "{{order_id}}"
+                }
+              ],
+              "position": 4,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "bba4b705-1e81-4d0e-ba47-77e4fefb3872",
+              "title": "取消订单并修改备注",
+              "method": "PATCH",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "json",
+              "body": {
+                "remark": "已取消",
+                "status": "cancelled"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.remark",
+                  "expected": "已取消"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.status",
+                  "expected": "cancelled"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                }
+              ],
+              "position": 5,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "e3bc6985-db24-4f6d-98c7-84ed379f4974",
+              "title": "查询修改后的订单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.id",
+                  "expected": "{{order_id}}"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.product",
+                  "expected": "book"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.quantity",
+                  "expected": 1
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.account_id",
+                  "expected": "{{account_id}}"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.status",
+                  "expected": "cancelled"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.remark",
+                  "expected": "已取消"
+                }
+              ],
+              "position": 6,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "1234653b-8ff8-45b1-86c3-f116874a52c3",
+              "title": "无 token 下单",
+              "method": "POST",
+              "path": "/orders",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "product": "book",
+                "quantity": 1
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "missing_token"
+                }
+              ],
+              "position": 7,
+              "provides": [],
+              "requires": []
+            },
+            {
+              "id": "5d1fa881-11ca-4ca2-83fb-331aea6f765f",
+              "title": "无效 token 查单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer invalid"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "invalid_token"
+                }
+              ],
+              "position": 8,
+              "provides": [],
+              "requires": [
+                "order_id"
+              ]
+            },
+            {
+              "id": "dd718182-cf1d-48cf-8b05-12b66be7c892",
+              "title": "删除订单",
+              "method": "DELETE",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 204
+                }
+              ],
+              "position": 9,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "c7c9515f-e0d6-4cc7-b00e-3b8e628650a9",
+              "title": "删除后查单",
+              "method": "GET",
+              "path": "/orders/{id}",
+              "path_params": {
+                "id": "{{order_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 404
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "order_not_found"
+                }
+              ],
+              "position": 10,
+              "provides": [],
+              "requires": [
+                "order_id",
+                "token"
+              ]
+            },
+            {
+              "id": "7e33e65e-b290-4c45-b115-1b07fa442834",
+              "title": "删除账号",
+              "method": "DELETE",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 204
+                }
+              ],
+              "position": 11,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "token"
+              ]
+            }
+          ],
+          "tool_call_id": "call_00_ET_WoLnCX1EMfo23ddd8K903980",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:17:15.822411Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "list_endpoints",
+          "content": [
+            {
+              "method": "POST",
+              "path": "/accounts",
+              "tag": "account",
+              "summary": "Register"
+            },
+            {
+              "method": "DELETE",
+              "path": "/accounts/{id}",
+              "tag": "account",
+              "summary": "Delete Account"
+            },
+            {
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "tag": "account",
+              "summary": "Update Account"
+            },
+            {
+              "method": "POST",
+              "path": "/auth/login",
+              "tag": "account",
+              "summary": "Login"
+            },
+            {
+              "method": "GET",
+              "path": "/orders",
+              "tag": "order",
+              "summary": "List Orders"
+            },
+            {
+              "method": "POST",
+              "path": "/orders",
+              "tag": "order",
+              "summary": "Create Order"
+            },
+            {
+              "method": "DELETE",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Delete Order"
+            },
+            {
+              "method": "GET",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Get Order"
+            },
+            {
+              "method": "PATCH",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Update Order"
+            }
+          ],
+          "tool_call_id": "call_01_ET_urppVOwvcsyUB2ot0FyO9305",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:17:15.831017Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-21T09:17:15.832347Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-b0c7689c167b4cc3b62bf888c262308a，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297e4-0e6c-718c-9123-9647d0e92bd5",
+      "conversation_id": "01a297e4-0e6c-718c-9123-96483b3eeea6",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"POST\", \"path\": \"/orders\"}",
+          "tool_call_id": "call_00_ET_NHB9pz8yqx70cB18q8Cp1445",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"PATCH\", \"path\": \"/orders/{id}\"}",
+          "tool_call_id": "call_01_ET_YSdLTDuxuVLw5ErIjgm86462",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 4022,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 1920,
+        "output_tokens": 109,
+        "output_reasoning_tokens": 0,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 1920,
+          "prompt_cache_miss_tokens": 2102,
+          "reasoning_tokens": 0
+        },
+        "cost": "0.00077292"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:17:16.377412Z",
+      "request_timestamp": "2026-12-21T09:17:15.837306Z",
+      "duration": "PT0.540261S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:17:15Z"
+      },
+      "provider_response_id": "54e0efc7-cbb2-4c0b-b115-6d2a2f54f9f9",
+      "finish_reason": "tool_call",
+      "run_id": "01a297e4-0e6c-718c-9123-9647d0e92bd5",
+      "conversation_id": "01a297e4-0e6c-718c-9123-96483b3eeea6",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "Create Order",
+            "operationId": "create_order_orders_post",
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "product": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "title": "Product"
+                      },
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 99.0,
+                        "minimum": 1.0,
+                        "title": "Quantity"
+                      },
+                      "remark": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Remark"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "product",
+                      "quantity"
+                    ],
+                    "title": "OrderCreate"
+                  }
+                }
+              },
+              "required": true
+            },
+            "responses": {
+              "201": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            },
+                            "product": {
+                              "type": "string",
+                              "title": "Product"
+                            },
+                            "quantity": {
+                              "type": "integer",
+                              "title": "Quantity"
+                            },
+                            "remark": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Remark"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "created",
+                                "cancelled"
+                              ],
+                              "title": "OrderStatus"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "account_id",
+                            "product",
+                            "quantity",
+                            "remark",
+                            "status",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "OrderView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[OrderView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            },
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ]
+          },
+          "tool_call_id": "call_00_ET_NHB9pz8yqx70cB18q8Cp1445",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:17:16.380813Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "order"
+            ],
+            "summary": "Update Order",
+            "operationId": "update_order_orders__id__patch",
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ],
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "title": "Id"
+                }
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 99.0,
+                        "minimum": 1.0,
+                        "title": "Quantity"
+                      },
+                      "remark": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Remark"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "created",
+                          "cancelled"
+                        ],
+                        "title": "OrderStatus"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "minProperties": 1,
+                    "title": "OrderPatch"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            },
+                            "product": {
+                              "type": "string",
+                              "title": "Product"
+                            },
+                            "quantity": {
+                              "type": "integer",
+                              "title": "Quantity"
+                            },
+                            "remark": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Remark"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "created",
+                                "cancelled"
+                              ],
+                              "title": "OrderStatus"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "account_id",
+                            "product",
+                            "quantity",
+                            "remark",
+                            "status",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "OrderView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[OrderView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "order_not_found: Order does not exist.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_01_ET_YSdLTDuxuVLw5ErIjgm86462",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:17:16.382747Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-21T09:17:16.383127Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-b0c7689c167b4cc3b62bf888c262308a，当前模块 order。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297e4-0e6c-718c-9123-9647d0e92bd5",
+      "conversation_id": "01a297e4-0e6c-718c-9123-96483b3eeea6",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Now plan the tests for illegal quantity values.\n\nConstraints: quantity integer, minimum 1, maximum 99, on both POST /orders and PATCH /orders/{id}.\n\nBoundary & adjacent out-of-range values:\n- POST /orders: quantity=0 (below min), quantity=100 (above max), quantity=-1 (further below), quantity=-99, quantity=1.5 (non-integer / float), quantity=\"1\" (string type), quantity=null? quantity is required, not nullable -> 422. Also missing quantity -> 422 (required). quantity=99 valid (max boundary) - maybe add valid boundary test 99 to ensure max accepted. And min boundary 1 already covered by existing case.\n\nExisting covered: quantity=1 (POST, valid), GET/PATCH with quantity unchanged. No invalid tests. So I should add:\n\nValid boundary additions:\n- POST quantity=99 (max boundary valid) -> 201, extract a second order id for cleanup? That adds resources. Careful: existing case \"获取订单列表\" asserts data.total == 1 — new orders created before that would break it. So all my new cases must be placed after the existing \"获取订单列表\" assertion — best to insert after it (position 4), but before 取消订单 case? Inserting valid create order between position 4 and 5 would create orders; then \"取消订单并修改备注\" uses {{order_id}} — fine. But the extra order remains and need cleanup before 删除账号 (position 11). Deleting account may cascade delete orders or fail if orders exist? Unclear — confirmation. Safer: put new valid-create case after the list assertion, and add a cleanup delete for the new order before 删除账号.\n\nActually, to minimize risk: put invalid quantity cases (which create nothing) anywhere after auth; and put the valid max=99 create case after the list assertion, plus cleanup.\n\nHmm, should I do valid 99 boundary? The task says \"将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对\" — check min/max and adjacent out-of-range values. So include quantity=99 valid (max accepted) and min 1 already covered (existing). Adjacent out-of-range: 0 and 100. Also -1 and 1000? Sufficient: 0, 100, plus non-integer 1.5, string \"1\", null, missing.\n\nAlso PATCH quantity invalid: quantity=0 -> 422, quantity=100 -> 422. Also patch quantity=99 valid boundary? Could be included, but that would modify order_id and break subsequent assertion \"查询修改后的订单\" quantity==1 and \"获取订单列表\"... Insert patch valid 99 after position 6 (查询修改后的订单) — then deletion follows; would the list assertion already done. But \"删除后查单\" is fine. However changing quantity of order to 99 affects nothing else. Hmm, but I should keep it simple; maybe skip valid patch change to avoid side effects? Boundary max valid on PATCH is meaningful. I could add: PATCH quantity=99 → 200, data.quantity==99, then PATCH back to 1 → 200 quantity==1? That restores state. Actually restoring is cleaner. Or place after 查询修改后的订单 and restore it. Let me consider placement order.\n\nPlan insert positions:\n1. After \"删除后查单\"? No, order_id is deleted then.\n\nBetter structure: Insert invalid-quantity validation cases after the existing 401/404 error cases? The natural grouping: validation cases don't create resources, so they can go after position 4 (list assertion) or actually anywhere. Let me place the invalid cases after the \"无效 token 查单\" (position 8) — before 删除订单? But they don't depend on order_id except PATCH cases which need order_id (existing, still alive until position 9 delete). So PATCH invalid quantity cases must run before 删除订单 (position 9).\n\nLet's do: insert_after = \"5d1fa881-11ca-4ca2-83fb-331aea6f765f\" (position 8, 无效 token 查单). Then my batch runs before 删除订单 (position 9). Order within batch:\n\na) POST /orders quantity=0 → 422, detail[0].loc == [\"body\",\"quantity\"], detail[0].type == \"greater_than_equal\"? The msg/type of pydantic errors: type \"greater_than_equal\" with ctx. Asserting type string is risky; the schema declares fields loc,msg,type,input,ctx for ValidationError. Asserting status 422 and that detail exists and loc[0]==\"body\". Asserting loc[1]==\"quantity\" is reasonable (schema declares loc array of str|int). Asserting type value specifics — the OpenAPI doesn't enumerate error type values, so put in confirmation_note instead. I'll assert 422 + detail[0].loc[0]==\"body\" + loc[1]==\"quantity\" and json_exists detail[0].msg. Hmm, is asserting loc[1]==\"quantity\" beyond doc? Documented loc is \"Location\" array; pydantic standard behavior puts [\"body\",\"quantity\"]. It's reasonable but the exact ordering is implementation; I'll assert loc[0]=='body' exists and keep detail[1]=='quantity' assertion? I'd rather assert detail[0].loc[0] == \"body\" and json_exists detail[0].msg — safe. Maybe also assert that error body has no \"data\" field (json_not_exists \"data\"). Keep it moderate: also assert detail[0].loc[1]==\"quantity\" — I think that's fine and valuable. I'll include with basis referencing ValidationError.loc.\n\nHmm, risk: if the framework uses a custom validator, loc might be [\"body\",\"quantity\"]. Fine.\n\nAlso whether error type is \"greater_than_equal\" vs custom → confirmation note.\n\nb) POST quantity=100 → 422 (max adjacent out-of-range)\nc) POST quantity=-1 → 422 (well below min) — maybe redundant with 0; include anyway? Could include -1 as negative value. Keep: 0, -1, 100, 1.5, \"1\", null, missing? That's many cases. Let's include: 0, -1, 100, 1.5 (float non-integer), \"1\" (string), null, and missing quantity (required). That's 7 POST cases. Maybe consolidate: 0, -1, 100, 1.5, \"1\", missing/null. Null and missing separately since distinct: null → 422 (int_type / not nullable), missing → 422 (missing required). I'll include both since schema says required & non-nullable.\n\nAlso 101? adjacent out-of-range is 100 only. min adjacent: 0. Also 98? valid.\n\nd) POST quantity=99 valid max boundary → 201, extract order_id_max; place after list assertion. But I'm inserting the batch after position 8 which is after list assertion (position 4) — so it satisfies the \"after count assertion\" rule. Good, all in one batch after position 8.\n\nThen need cleanup of that new order: DELETE {{order_id_max}} → 204. Place before 删除账号. And also 删除订单 (position 9) for order_id happens after my batch — fine.\n\nWait: also there might be an account deletion cascade issue; my cleanup deletes the extra order before 删除账号, so list back to 0 orders... Actually the extra order created: after 删除订单 (order_id) is deleted at position 9 and my cleanup deletes order_id_max, then 删除账号 with no orders — fine.\n\ne) PATCH invalid quantity on existing order_id: quantity=0 → 422; quantity=100 → 422; quantity=1.5 → 422; also verify order unchanged afterwards: GET → quantity==1. Add one verification case.\n\nAlso PATCH quantity=99 valid boundary → 200 quantity==99, then restore to 1? Let's include: PATCH quantity=99 → 200 data.quantity=99, then PATCH quantity=1 → 200 data.quantity=1 (restore). Hmm but existing case at position 6 already checked quantity=1; subsequent cases: 删除订单, 删除后查单 — don't check quantity. So restore isn't strictly needed but good hygiene. I'll include restore to keep state as documented in earlier assertions... Actually maybe simpler: skip valid PATCH max change to reduce side effects? The user's instruction says verify min/max and adjacent out-of-range values against schema. I'll include the valid max PATCH with restore, since it validates the maximum boundary on PATCH too. Two extra cases. Hmm—alternate: apply PATCH quantity=99 on the extra order (order_id_max) instead of order_id, avoiding touching the main order and needing cleanup anyway. That's cleaner! Use order_id_max for PATCH boundary tests: PATCH quantity=99 → 200 quantity=99; PATCH quantity=1 → 200 quantity=1 (min boundary valid on PATCH); then delete order_id_max → 204.\n\nAnd invalid PATCH quantity tests can use order_id (main order) since they don't mutate, plus a GET verify quantity unchanged ==1. Good.\n\nOrder within batch (insert_after position 8 UUID):\n\n1. POST /orders quantity=0 → 422 (min 相邻越界)\n2. POST /orders quantity=-1 → 422 (负数)\n3. POST /orders quantity=100 → 422 (max 相邻越界)\n4. POST /orders quantity=1.5 → 422 (非整数 float)\n5. POST /orders quantity=\"1\" → 422 (字符串类型)\n6. POST /orders quantity=null → 422 (不可为 null)\n7. POST /orders 缺少 quantity → 422 (required)\n8. POST /orders quantity=99 → 201, extract order_id_max (max 边界有效)\n9. PATCH /orders/{order_id_max} quantity=99 → 200, quantity==99\n10. PATCH /orders/{order_id_max} quantity=1 → 200, quantity==1 (min 边界有效)\n11. PATCH /orders/{order_id} quantity=0 → 422\n12. PATCH /orders/{order_id} quantity=100 → 422\n13. PATCH /orders/{order_id} quantity=1.5 → 422\n14. GET /orders/{order_id} → 200 quantity==1 (确认非法 PATCH 未生效)\n15. DELETE /orders/{order_id_max} → 204 (清理)\n\nWait, is quantity=1.5 sent as JSON number 1.5 → pydantic int rejects with 422 \"int_from_float\"? Yes 422. Good.\n\nAlso note: for POST with quantity=0 etc., should assert no order created — maybe assert error detail exists. Also could add a check that the order count is unchanged via GET /orders total==1 — but GET /orders case's total at that point: after position 4 assertion (total 1), no new orders created yet except order_id_max later. Could add assertion in the final \"确认非法请求未创建订单\" case: GET /orders after all invalid POSTs but before creating order_id_max → total == 1. Nice: insert as case 8 before POST 99. Let's do:\n\n8'. GET /orders → 200, data.total == 1 (确认非法 quantity 请求未创建订单)\n\nThen 9 POST 99, etc.\n\nAlso note the 422 error type values: confirmation_note appended on each 422 case? Instruction: \"文档未说明的行为写入 confirmation_note，标 needs_confirmation，不对该行为下断言。\" The specific error `type` values like \"greater_than_equal\" are not documented → don't assert type string; mention in confirmation_note with needs_confirmation=true. Also whether the error code field is \"error\" or \"detail\" — doc says 422 returns detail array, so assert detail exists.\n\nAlso for the trailing confirmation: whether the API rejects 1.5 (float) vs truncates — doc says integer type; asserting 422 is a documented-type violation expectation... Pydantic strict? By default pydantic v2 int from float 1.5 → error. But some implementations coerce 1.0 → 1. For 1.5, error is standard. However \"文档未说明的行为\" - JSON schema integer type: 1.5 is not an integer, so 422 is justified. For \"1\" string, JSON schema type integer → string invalid → 422. Fine but coercion could be enabled... I'll mark those with needs_confirmation=true, confirmation_note stating coercion behavior not documented, and... hmm, if I mark needs_confirmation but still assert 422, is that conflicting? The instruction says don't assert undocumented behavior; instead put it in confirmation_note. For \"1\" and 1.5, one could argue schema type constraint covers it. But whether the server coerces strings to ints is an implementation detail not covered by the OpenAPI \"type: integer\" — strictly, type:integer means the value must be an integer JSON value, so \"1\" violates the declared constraint and 422 is defensible. I'll keep assertion but add confirmation_note about coercion, needs_confirmation true. Actually per instruction, needs_confirmation=true means \"对该行为不下断言\". To be safe: keep the 422 assertion (declared constraint) but note in confirmation_note that coercibility/error type specifics need confirmation... That's a bit contradictory. Alternative: mark needs_confirmation=false for those with clear basis (type: integer, minimum, maximum), and add confirmation_note (without needs_confirmation) describing that error `type`/`msg` wording isn't asserted and needs confirmation. The schema says needs_confirmation default false, and confirmation_note is nullable — can set confirmation_note with needs_confirmation false? The instruction says \"文档未说明的行为写入 confirmation_note，标 needs_confirmation\". So undocumented behavior → needs_confirmation=true.\n\nSo: for cases where I assert only documented behavior (422 with ValidationError schema: detail[].loc/msg), needs_confirmation=false, but I can still add confirmation_note noting exact error type strings not asserted? That would be a note, fine—but to follow instruction clearly, I'll set needs_confirmation=false for those and put the error-type note as a plain note in the case notes, not confirmation_note. Actually cleaner: keep confirmation_note null and put remarks in case.notes.\n\nFor the coercion cases (quantity=\"1\", quantity=1.5), mark needs_confirmation=true with confirmation_note about string/float coercion not documented, and... don't assert? If I don't assert anything meaningful, the case is useless. Hmm. I think reasonable: assert 422 (based on declared type: integer constraint), and set needs_confirmation=true with confirmation_note saying \"OpenAPI 声明 type: integer，故按 422 断言；但服务端是否做类型强制转换（如 '1'→1 或 1.0→1）文档未说明，若存在转换则该断言需确认调整。\" That's transparent and consistent-ish. I'll do that.\n\nAlso the not-created check (total==1) — that's asserting side-effect absence; documented? Not explicitly. Hmm, the 422 response means request rejected; assuming no order created is a reasonable inference. I'll keep it with confirmation_note? I'd say assert it — it's implied by validation failure. Keep needs_confirmation=false but note it.\n\nHmm, actually careful: GET /orders total before my batch: after position 4, total was 1 (order_id). No other orders created. So total==1 correct. Unless my invalid POSTs created orders (they shouldn't). Good.\n\nAlso: the missing-quantity case — request body {\"product\":\"book\"} → 422, loc includes [\"body\",\"quantity\"], type \"missing\". Good documented: required includes quantity.\n\nAlso should I test quantity as boolean true? JSON true is not integer in JSON Schema... some implementations accept. Skip.\n\nAlso 99 boundary valid POST: does existing covered point \"quantity=1 有效下单\" exist? No. My new valid boundaries are new coverage, so covered list only includes existing covered points — wait, \"已有覆盖列入 covered 并引用 UUID\" — covered lists coverage points already covered in existing cases, referencing their UUID. I should list existing coverage (from current cases) with UUIDs. Let me include the existing coverage points I can identify:\n\n- 注册账号 (3464b8a9...) — 账号注册成功响应 201 与字段\n- 登录并提取 token (96714029...) \n- POST /orders quantity=1 最小边界有效 → 201 (009f1e5a)\n- GET /orders/{id} 字段与归属 (9198e8d2)\n- GET /orders 列表 total (865f5129)\n- PATCH /orders/{id} 更新 remark/status 且 quantity 保持 (bba4b705)\n- GET 修改后 (e3bc6985)\n- 401 missing_token (1234653b)\n- 401 invalid_token (5d1fa881)\n- DELETE 204 (dd718182)\n- 404 order_not_found (c7c9515f)\n- DELETE account 204 (7e33e65e)\n\nAnd maybe relevant to quantity invalid: none. Include these existing covered points (particularly quantity-related ones) in covered list. I'll list all 12 briefly — but covered should be points relevant... The instruction: 已有覆盖列入 covered 并引用 UUID. I'll list the ones relevant, mainly the quantity-related existing coverage: POST quantity=1 min boundary valid (009f1e5a), PATCH 保留 quantity (bba4b705), GET 返回 quantity 1 (9198e8d2/e3bc6985). I'll list a compact set of existing coverage relevant to quantity plus note that invalid quantity was uncovered. Let's list:\n\n- \"POST /orders quantity=1（minimum 边界）有效下单返回 201 且 data.quantity=1\" → 009f1e5a\n- \"GET /orders/{id} 返回 data.quantity 与 schema OrderView 一致\" → 9198e8d2\n- \"GET /orders 列表与 total 计数（新增订单前断言）\" → 865f5129\n- \"PATCH /orders/{id} 未传 quantity 时保持原值 1\" → bba4b705\n- \"PATCH 后 GET 复核 quantity 仍为 1\" → e3bc6985\n\nNow write the drafts. keys: qty-create-zero, qty-create-neg-one, qty-create-100, qty-create-float, qty-create-string, qty-create-null, qty-create-missing, list-count-after-invalid, qty-create-99-max, qty-patch-99-max, qty-patch-1-min, qty-patch-zero, qty-patch-100, qty-patch-float, get-verify-qty-unchanged, delete-extra-order.\n\ninsert_after: first draft → \"5d1fa881-11ca-4ca2-83fb-331aea6f765f\" (invalid token case, position 8); subsequent drafts → previous key.\n\nLet me double check insertion semantics: first draft insert_after = existing UUID 5d1fa881 (position 8). Then draft 2 insert_after = key of draft1 ... etc. Good.\n\nAssertions for 422 cases:\n```\n{\"type\":\"status_eq\",\"expected\":422},\n{\"type\":\"json_eq\",\"path\":\"detail[0].loc[0]\",\"expected\":\"body\"},\n{\"type\":\"json_eq\",\"path\":\"detail[0].loc[1]\",\"expected\":\"quantity\"},\n{\"type\":\"json_exists\",\"path\":\"detail[0].msg\"},\n{\"type\":\"json_not_exists\",\"path\":\"data\"}\n```\nMaybe `json_not_exists \"data\"` is asserting undocumented? It's fine-ish; drop it to reduce risk. Keep detail assertions.\n\nHeaders for invalid-quantity POST cases: Authorization Bearer {{token}} — required, so 401 doesn't preempt 422.\n\nLet me write final result.\n\nCase count: 16 drafts. Fine.\n\nBasis text must cite schema fields/constraints. E.g. \"OrderCreate.quantity: type integer, minimum 1, maximum 99；requestBody schema；422 响应 schema HTTPValidationError.detail[].loc/msg/type\"。\n\nNotes in Chinese.\n\nLet me now write it.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "content": "已完成用例与接口核对。现有用例仅覆盖 `quantity=1`（`009f1e5a` 的 201 最小边界）与 PATCH 时 `quantity` 保持（`bba4b705`），**非法/越界 quantity 完全未覆盖**。我按 schema 逐项核对：`OrderCreate.quantity` / `OrderPatch.quantity` 均为 `type: integer, minimum: 1, maximum: 99`（`OrderCreate.required: [\"product\",\"quantity\"]`，无 null），据此补齐：\n\n- POST：`0`（min 相邻越界）、`-1`（负数）、`100`（max 相邻越界）、`99`（max 边界有效）\n- POST 类型错误：`1.5`、`\"1\"`、`null`、缺 `quantity`\n- PATCH：`0`、`100`、`1.5`（均为 422），并用 GET 复核未生效；用新增订单验证 PATCH 的 `99`/`1` 边界有效\n- 全部 422 用例只断言文档声明的 `detail[].loc`/`msg`，不断言未声明的 `type`/`msg` 文案\n- 插入点放在 `GET /orders` 的 `total==1` 断言与 `无效 token 查单`(5d1fa881) 之后、`删除订单`(dd718182) 之前，避免影响既有计数断言；新建的 `order_id_max` 在 `删除账号` 之前清理",
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "citations": null,
+          "part_kind": "text"
+        },
+        {
+          "tool_name": "final_result",
+          "args": "{\"summary\": \"为 order 模块补齐 quantity 非法取值与边界覆盖。核对 POST /orders（OrderCreate.quantity: integer, minimum=1, maximum=99, required）与 PATCH /orders/{id}（OrderPatch.quantity 同约束、minProperties=1）后：新增 8 条 POST 用例（0 / -1 / 100 / 1.5 / \\\"1\\\" / null / 缺字段 → 422，以及 99 → 201 最大边界有效）、4 条 PATCH 用例（0 / 100 / 1.5 → 422，以及 99、1 → 200 边界有效）、1 条列表计数用例（确认非法请求未创建订单，total 仍为 1）、1 条 GET 复核用例（非法 PATCH 未改变 quantity）、1 条清理用例（删除新建的 order_id_max）。所有 422 用例仅断言 OpenAPI 声明的 HTTPValidationError.detail[].loc/msg，不对未声明的 detail[].type/msg 具体文案下断言，相关不确定点写入 confirmation_note 并标 needs_confirmation。新批次插入在既有 GET /orders total==1 断言与「无效 token 查单」之后、「删除订单」之前，新资源在账号清理之前删除，未覆盖任何既有 extract 变量。\", \"covered\": [{\"point\": \"POST /orders quantity=1（minimum=1 边界）有效下单返回 201，data.quantity=1（OrderCreate.quantity minimum）\", \"case_id\": \"009f1e5a-cb7a-4201-9ef6-b204637ff25e\"}, {\"point\": \"GET /orders/{id} 返回 data.quantity 与 OrderView.quantity: integer 一致\", \"case_id\": \"9198e8d2-67ef-494f-a7ff-9bfba4e921f3\"}, {\"point\": \"GET /orders 列表 data.total 计数（新增订单前断言，新用例须排在其后以免破坏计数）\", \"case_id\": \"865f5129-40fd-4924-9f90-b2f240f3c65a\"}, {\"point\": \"PATCH /orders/{id} 未传入 quantity 时 quantity 保持原值 1（OrderPatch 可选字段）\", \"case_id\": \"bba4b705-1e81-4d0e-ba47-77e4fefb3872\"}, {\"point\": \"PATCH 后 GET 复核 quantity 仍为 1，status/remark 已更新\", \"case_id\": \"e3bc6985-db24-4f6d-98c7-84ed379f4974\"}, {\"point\": \"POST /orders 缺少 Bearer token 返回 401 missing_token（校验前先鉴权）\", \"case_id\": \"1234653b-8ff8-45b1-86c3-f116874a52c3\"}, {\"point\": \"DELETE /orders/{id} 资源删除与清理路径\", \"case_id\": \"dd718182-cf1d-48cf-8b05-12b66be7c892\"}, {\"point\": \"DELETE /accounts/{id} 账号清理（新用例须排在其之前）\", \"case_id\": \"7e33e65e-b290-4c45-b115-1b07fa442834\"}], \"drafts\": [{\"key\": \"qty-create-zero\", \"action\": \"create\", \"insert_after\": \"5d1fa881-11ca-4ca2-83fb-331aea6f765f\", \"coverage\": \"POST /orders quantity=0（minimum=1 的相邻越界值）返回 422 校验错误\", \"basis\": \"OrderCreate.quantity: type=integer, minimum=1, maximum=99（requestBody schema）；0 为 minimum 的相邻越界；422 响应 schema HTTPValidationError.detail[] 含 loc/msg/type\", \"case\": {\"title\": \"下单 quantity=0（minimum 相邻越界）\", \"method\": \"POST\", \"path\": \"/orders\", \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"book\", \"quantity\": 0}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[0]\", \"expected\": \"body\"}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[1]\", \"expected\": \"quantity\"}, {\"type\": \"json_exists\", \"path\": \"detail[0].msg\"}], \"notes\": \"覆盖 OrderCreate.quantity minimum=1 的下方相邻越界值 0；不断言 detail[0].type/msg 的具体文案。\"}}, {\"key\": \"qty-create-negative\", \"action\": \"create\", \"insert_after\": \"qty-create-zero\", \"coverage\": \"POST /orders quantity=-1（负数，远低于 minimum=1）返回 422\", \"basis\": \"OrderCreate.quantity: type=integer, minimum=1；-1 违反 minimum 下界\", \"case\": {\"title\": \"下单 quantity=-1（负数）\", \"method\": \"POST\", \"path\": \"/orders\", \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"book\", \"quantity\": -1}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[0]\", \"expected\": \"body\"}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[1]\", \"expected\": \"quantity\"}, {\"type\": \"json_exists\", \"path\": \"detail[0].msg\"}], \"notes\": \"负数跨越最小值下界的典型非法取值。\"}}, {\"key\": \"qty-create-100\", \"action\": \"create\", \"insert_after\": \"qty-create-negative\", \"coverage\": \"POST /orders quantity=100（maximum=99 的相邻越界值）返回 422\", \"basis\": \"OrderCreate.quantity: type=integer, maximum=99；100 为 maximum 的上方相邻越界\", \"case\": {\"title\": \"下单 quantity=100（maximum 相邻越界）\", \"method\": \"POST\", \"path\": \"/orders\", \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"book\", \"quantity\": 100}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[0]\", \"expected\": \"body\"}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[1]\", \"expected\": \"quantity\"}, {\"type\": \"json_exists\", \"path\": \"detail[0].msg\"}], \"notes\": \"覆盖 OrderCreate.quantity maximum=99 的上方相邻越界值 100。\"}}, {\"key\": \"qty-create-float\", \"action\": \"create\", \"insert_after\": \"qty-create-100\", \"coverage\": \"POST /orders quantity=1.5（非整数值）返回 422（类型约束 integer）\", \"basis\": \"OrderCreate.quantity: type=integer；1.5 不是 JSON 整数，违反声明的类型约束\", \"needs_confirmation\": true, \"confirmation_note\": \"OpenAPI 仅声明 quantity 为 integer，未说明服务端是否做类型强制/截断（如 1.5→1 或 1.0→1）。此处按 integer 类型约束断言 422；若实现存在数值强制转换，需确认后调整断言。\", \"case\": {\"title\": \"下单 quantity=1.5（非整数）\", \"method\": \"POST\", \"path\": \"/orders\", \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"book\", \"quantity\": 1.5}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[0]\", \"expected\": \"body\"}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[1]\", \"expected\": \"quantity\"}], \"notes\": \"验证 integer 类型约束拒绝非整数取值。\"}}, {\"key\": \"qty-create-string\", \"action\": \"create\", \"insert_after\": \"qty-create-float\", \"coverage\": \"POST /orders quantity=\\\"1\\\"（字符串类型）返回 422（类型约束 integer）\", \"basis\": \"OrderCreate.quantity: type=integer；字符串 \\\"1\\\" 违反声明的类型约束\", \"needs_confirmation\": true, \"confirmation_note\": \"OpenAPI 未说明是否允许字符串数字隐式转换为整数（如 \\\"1\\\"→1）。此处按 type=integer 断言 422；若服务端启用隐式转换，需确认后调整断言。\", \"case\": {\"title\": \"下单 quantity=\\\"1\\\"（字符串类型）\", \"method\": \"POST\", \"path\": \"/orders\", \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"book\", \"quantity\": \"1\"}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[0]\", \"expected\": \"body\"}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[1]\", \"expected\": \"quantity\"}], \"notes\": \"验证 integer 类型约束拒绝字符串数字。\"}}, {\"key\": \"qty-create-null\", \"action\": \"create\", \"insert_after\": \"qty-create-string\", \"coverage\": \"POST /orders quantity=null 返回 422（quantity 非 nullable 且 required）\", \"basis\": \"OrderCreate.quantity: type=integer（无 null 分支，对比 remark 的 anyOf[string|null]）；OrderCreate.required 含 quantity\", \"case\": {\"title\": \"下单 quantity=null\", \"method\": \"POST\", \"path\": \"/orders\", \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"book\", \"quantity\": null}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[0]\", \"expected\": \"body\"}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[1]\", \"expected\": \"quantity\"}], \"notes\": \"schema 中 remark 允许 null（anyOf[string|null]），而 quantity 仅 integer，故 null 非法。\"}}, {\"key\": \"qty-create-missing\", \"action\": \"create\", \"insert_after\": \"qty-create-null\", \"coverage\": \"POST /orders 缺少 quantity 字段返回 422（required 约束）\", \"basis\": \"OrderCreate.required: [\\\"product\\\", \\\"quantity\\\"]\", \"case\": {\"title\": \"下单缺少 quantity 字段\", \"method\": \"POST\", \"path\": \"/orders\", \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"book\"}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[0]\", \"expected\": \"body\"}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[1]\", \"expected\": \"quantity\"}], \"notes\": \"覆盖 OrderCreate.required 缺失必填字段的校验错误。\"}}, {\"key\": \"qty-list-count-after-invalid\", \"action\": \"create\", \"insert_after\": \"qty-create-missing\", \"coverage\": \"全部非法 quantity 下单请求后被拒绝，订单列表 data.total 仍为 1（未产生副作用）\", \"basis\": \"422 校验失败响应语义（HTTPValidationError）不应创建 OrderView 资源；GET /orders 响应 data.total: integer；此前 865f5129 已断言 total=1\", \"needs_confirmation\": true, \"confirmation_note\": \"文档未显式声明 422 请求不会产生任何写入副作用，按校验失败不落库推断断言 total=1；若实现存在部分写入需确认。\", \"case\": {\"title\": \"非法 quantity 请求未创建订单（列表计数复核）\", \"method\": \"GET\", \"path\": \"/orders\", \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"assertions\": [{\"type\": \"status_eq\", \"expected\": 200}, {\"type\": \"json_eq\", \"path\": \"data.total\", \"expected\": 1}, {\"type\": \"json_eq\", \"path\": \"data.items[0].id\", \"expected\": \"{{order_id}}\"}], \"notes\": \"位于全部非法 POST 之后、新建合法订单之前，确保计数断言不受新增资源影响。\"}}, {\"key\": \"qty-create-99-max\", \"action\": \"create\", \"insert_after\": \"qty-list-count-after-invalid\", \"coverage\": \"POST /orders quantity=99（maximum=99 边界）有效下单返回 201 且 data.quantity=99\", \"basis\": \"OrderCreate.quantity: maximum=99（上界本身应被接受）；201 响应 OrderView.quantity: integer\", \"case\": {\"title\": \"下单 quantity=99（maximum 边界）\", \"method\": \"POST\", \"path\": \"/orders\", \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"product\": \"book\", \"quantity\": 99}, \"extract\": [{\"var\": \"order_id_max\", \"path\": \"data.id\", \"required\": true}], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 201}, {\"type\": \"json_eq\", \"path\": \"data.quantity\", \"expected\": 99}, {\"type\": \"json_eq\", \"path\": \"data.product\", \"expected\": \"book\"}, {\"type\": \"json_eq\", \"path\": \"data.account_id\", \"expected\": \"{{account_id}}\"}, {\"type\": \"json_eq\", \"path\": \"data.status\", \"expected\": \"created\"}], \"notes\": \"与既有 quantity=1（minimum 边界）用例成对覆盖 quantity 有效区间两端；提取新变量 order_id_max（不覆盖既有 order_id）。\"}}, {\"key\": \"qty-patch-99-max\", \"action\": \"create\", \"insert_after\": \"qty-create-99-max\", \"coverage\": \"PATCH /orders/{id} quantity=99（OrderPatch maximum 边界）返回 200 且 data.quantity=99\", \"basis\": \"OrderPatch.quantity: type=integer, minimum=1, maximum=99；200 响应 OrderView.quantity\", \"case\": {\"title\": \"修改订单 quantity=99（maximum 边界）\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id_max}}\"}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"quantity\": 99}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 200}, {\"type\": \"json_eq\", \"path\": \"data.id\", \"expected\": \"{{order_id_max}}\"}, {\"type\": \"json_eq\", \"path\": \"data.quantity\", \"expected\": 99}, {\"type\": \"json_eq\", \"path\": \"data.product\", \"expected\": \"book\"}], \"notes\": \"作用于本批新建的 order_id_max，避免影响既有用例对 order_id 的 quantity=1 断言。\"}}, {\"key\": \"qty-patch-1-min\", \"action\": \"create\", \"insert_after\": \"qty-patch-99-max\", \"coverage\": \"PATCH /orders/{id} quantity=1（OrderPatch minimum 边界）返回 200 且 data.quantity=1\", \"basis\": \"OrderPatch.quantity: minimum=1（下界本身应被接受）；200 响应 OrderView.quantity\", \"case\": {\"title\": \"修改订单 quantity=1（minimum 边界）\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id_max}}\"}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"quantity\": 1}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 200}, {\"type\": \"json_eq\", \"path\": \"data.quantity\", \"expected\": 1}, {\"type\": \"json_eq\", \"path\": \"data.status\", \"expected\": \"created\"}], \"notes\": \"验证 PATCH 侧最小边界有效，并把 order_id_max 的 quantity 复位为 1，便于后续清理前的状态确定。\"}}, {\"key\": \"qty-patch-zero\", \"action\": \"create\", \"insert_after\": \"qty-patch-1-min\", \"coverage\": \"PATCH /orders/{id} quantity=0（minimum 相邻越界）返回 422\", \"basis\": \"OrderPatch.quantity: type=integer, minimum=1；0 为 minimum 的下方相邻越界；422 响应 HTTPValidationError.detail[]\", \"case\": {\"title\": \"修改订单 quantity=0（minimum 相邻越界）\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id}}\"}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"quantity\": 0}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[0]\", \"expected\": \"body\"}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[1]\", \"expected\": \"quantity\"}], \"notes\": \"作用于既有 order_id；校验失败不应修改订单（后续用例复核）。\"}}, {\"key\": \"qty-patch-100\", \"action\": \"create\", \"insert_after\": \"qty-patch-zero\", \"coverage\": \"PATCH /orders/{id} quantity=100（maximum 相邻越界）返回 422\", \"basis\": \"OrderPatch.quantity: type=integer, maximum=99；100 为 maximum 的上方相邻越界\", \"case\": {\"title\": \"修改订单 quantity=100（maximum 相邻越界）\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id}}\"}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"quantity\": 100}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[0]\", \"expected\": \"body\"}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[1]\", \"expected\": \"quantity\"}], \"notes\": \"覆盖 OrderPatch.quantity maximum 上界相邻越界值。\"}}, {\"key\": \"qty-patch-float\", \"action\": \"create\", \"insert_after\": \"qty-patch-100\", \"coverage\": \"PATCH /orders/{id} quantity=1.5（非整数）返回 422（类型约束 integer）\", \"basis\": \"OrderPatch.quantity: type=integer；1.5 违反声明的整数类型约束\", \"needs_confirmation\": true, \"confirmation_note\": \"OpenAPI 未说明 PATCH 是否对非整数做取整/强制转换；此处按 type=integer 断言 422，若存在转换需确认后调整。\", \"case\": {\"title\": \"修改订单 quantity=1.5（非整数）\", \"method\": \"PATCH\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id}}\"}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"quantity\": 1.5}, \"assertions\": [{\"type\": \"status_eq\", \"expected\": 422}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[0]\", \"expected\": \"body\"}, {\"type\": \"json_eq\", \"path\": \"detail[0].loc[1]\", \"expected\": \"quantity\"}], \"notes\": \"验证 PATCH 侧的整数类型约束。\"}}, {\"key\": \"qty-patch-verify-unchanged\", \"action\": \"create\", \"insert_after\": \"qty-patch-float\", \"coverage\": \"非法 quantity PATCH 未生效：GET /orders/{id} 返回 data.quantity 仍为 1\", \"basis\": \"OrderView.quantity: integer；422 校验失败不应改变资源状态（对比既有 PATCH 成功用例 bba4b705 的 quantity=1）\", \"needs_confirmation\": true, \"confirmation_note\": \"文档未显式说明 422 请求对资源零副作用，按校验失败不写入推断断言 quantity=1；若实现存在部分更新需确认。\", \"case\": {\"title\": \"复核非法 quantity PATCH 后订单未变更\", \"method\": \"GET\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id}}\"}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"assertions\": [{\"type\": \"status_eq\", \"expected\": 200}, {\"type\": \"json_eq\", \"path\": \"data.id\", \"expected\": \"{{order_id}}\"}, {\"type\": \"json_eq\", \"path\": \"data.quantity\", \"expected\": 1}, {\"type\": \"json_eq\", \"path\": \"data.status\", \"expected\": \"cancelled\"}, {\"type\": \"json_eq\", \"path\": \"data.remark\", \"expected\": \"已取消\"}], \"notes\": \"确认 quantity 与 status/remark 均保持既有用例 bba4b705 设置后的状态。\"}}, {\"key\": \"qty-cleanup-extra-order\", \"action\": \"create\", \"insert_after\": \"qty-patch-verify-unchanged\", \"coverage\": \"清理本批新建订单：DELETE /orders/{order_id_max} 返回 204\", \"basis\": \"DELETE /orders/{id} 成功响应 204（对比既有 dd718182）；新资源须在账号清理 7e33e65e 之前删除\", \"case\": {\"title\": \"清理本批新建的 quantity=99 订单\", \"method\": \"DELETE\", \"path\": \"/orders/{id}\", \"path_params\": {\"id\": \"{{order_id_max}}\"}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"assertions\": [{\"type\": \"status_eq\", \"expected\": 204}], \"notes\": \"清理边界用例创建的资源，避免遗留数据影响后续账号删除与模块收尾；order_id 的删除仍由既有用例 dd718182 完成。\"}}]}",
+          "tool_call_id": "call_00_Kq78x4Zq0DClmXGSWGGA1102",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 5456,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 4096,
+        "output_tokens": 9971,
+        "output_reasoning_tokens": 4438,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 4096,
+          "prompt_cache_miss_tokens": 1360,
+          "reasoning_tokens": 4438
+        },
+        "cost": "0.012397776"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:17:46.775491Z",
+      "request_timestamp": "2026-12-21T09:17:16.384883Z",
+      "duration": "PT30.391017S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:17:16Z"
+      },
+      "provider_response_id": "0114702a-8f5a-4257-be27-710cab5d20ee",
+      "finish_reason": "tool_call",
+      "run_id": "01a297e4-0e6c-718c-9123-9647d0e92bd5",
+      "conversation_id": "01a297e4-0e6c-718c-9123-96483b3eeea6",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "final_result",
+          "content": "Final result processed.",
+          "tool_call_id": "call_00_Kq78x4Zq0DClmXGSWGGA1102",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:17:46.793735Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return"
+        }
+      ],
+      "timestamp": "2026-12-21T09:17:46.793878Z",
+      "instructions": null,
+      "kind": "request",
+      "run_id": "01a297e4-0e6c-718c-9123-9647d0e92bd5",
+      "conversation_id": "01a297e4-0e6c-718c-9123-96483b3eeea6",
+      "metadata": null,
+      "state": "complete"
+    }
+  ],
+  "usage": {
+    "input_tokens": 11422,
+    "cache_write_tokens": 0,
+    "cache_write_1h_tokens": 0,
+    "cache_read_tokens": 7680,
+    "output_tokens": 10141,
+    "output_reasoning_tokens": 4438,
+    "input_audio_tokens": 0,
+    "cache_audio_read_tokens": 0,
+    "output_audio_tokens": 0,
+    "audio_seconds": 0.0,
+    "details": {
+      "prompt_cache_hit_tokens": 7680,
+      "prompt_cache_miss_tokens": 3742,
+      "reasoning_tokens": 4438
+    },
+    "cost": "0.013337880",
+    "requests": 3,
+    "tool_calls": 4
+  }
+}

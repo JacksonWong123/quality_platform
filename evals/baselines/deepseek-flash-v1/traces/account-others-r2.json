@@ -1,0 +1,2002 @@
+{
+  "drafts": {
+    "summary": "已核对 PATCH/DELETE /accounts/{id} 的 OpenAPI 声明：两者均为 HTTPBearer 鉴权，404 明确声明为「account_not_found: Account does not exist or is not the current account」，因此跨账号修改/删除他人账号有确定断言依据（404 + error.code=account_not_found）。现有 9 条用例只覆盖了本人账号的 200/204、无 token 401、无效 token 401 及删除后 token 失效，没有任何「他人账号」越权场景。\n\n新增一组 8 条用例，插入在「无效 token 修改昵称」(a71a1d67) 之后、「删除账号」(9d796404) 之前，顺序推演如下：\n1) 前置：注册第二个账号 other-{{run_id}}@example.org，extract other_account_id；\n2) 前置：登录该账号，extract other_token（供后续清理与反向越权使用）；\n3) 当前账号 token 修改他人账号昵称 → 404 account_not_found；\n4) 当前账号 token 删除他人账号 → 404 account_not_found；\n5) 他人 token 修改当前账号昵称 → 404 account_not_found；\n6) 他人 token 删除当前账号 → 404 account_not_found（若越权删除生效，则后续原有「删除账号」用例的 204 会失败，形成隐式交叉验证）；\n7) 清理：他人账号用自身 token 删除自身 → 204（同时说明其未被越权删除、仍存在）；\n8) 清理校验：他人账号删除后其 token 失效 → 401 invalid_token。\n新 extract 变量 other_account_id / other_token 与既有 token / account_id 不冲突；新账号邮箱带 {{run_id}} 保证唯一，且不影响「重复注册」「密码错误」等既有用例的邮箱。所有行为均在 OpenAPI 文档中有明确声明，无需 confirmation。",
+    "covered": [
+      {
+        "point": "本人修改昵称 200（PATCH /accounts/{id}，Authorization: Bearer token）",
+        "case_id": "ba435018-dcc5-4685-a575-6206610cf504"
+      },
+      {
+        "point": "缺失 token 修改账号 → 401 missing_token",
+        "case_id": "c9636c0f-60ee-4f8f-9207-40ee3586cd34"
+      },
+      {
+        "point": "无效 token 修改账号 → 401 invalid_token",
+        "case_id": "a71a1d67-f14f-4748-85ee-5c18a84a2821"
+      },
+      {
+        "point": "本人删除账号 → 204（软删除并吊销全部 token）",
+        "case_id": "9d796404-5ce0-4536-a242-25c8287fcf47"
+      },
+      {
+        "point": "删除账号后旧 token 失效 → 401 invalid_token",
+        "case_id": "14b3478d-289e-48fa-90ea-ba817bdd881f"
+      },
+      {
+        "point": "注册账号 201 及 AccountView 字段（nickname 为 null、不返回 password）",
+        "case_id": "72521f54-a18d-4f04-b245-d5c14b16669f"
+      },
+      {
+        "point": "登录 200 提取 access_token 与 account_id",
+        "case_id": "6555990f-b656-4037-ac95-a0356868c511"
+      }
+    ],
+    "drafts": [
+      {
+        "key": "reg-other-account",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "a71a1d67-f14f-4748-85ee-5c18a84a2821",
+        "case": {
+          "id": null,
+          "title": "前置：注册他人账号",
+          "method": "POST",
+          "path": "/accounts",
+          "path_params": {},
+          "query": {},
+          "headers": {},
+          "body_type": "json",
+          "body": {
+            "email": "other-{{run_id}}@example.org",
+            "password": "OtherPass123"
+          },
+          "extract": [
+            {
+              "var": "other_account_id",
+              "path": "data.id",
+              "required": true
+            }
+          ],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 201
+            },
+            {
+              "type": "json_eq",
+              "path": "data.email",
+              "expected": "other-{{run_id}}@example.org"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.nickname",
+              "expected": null
+            },
+            {
+              "type": "json_exists",
+              "path": "data.id"
+            },
+            {
+              "type": "json_exists",
+              "path": "data.created_at"
+            },
+            {
+              "type": "json_exists",
+              "path": "data.updated_at"
+            },
+            {
+              "type": "json_not_exists",
+              "path": "data.password"
+            }
+          ],
+          "notes": "为跨账号越权用例准备独立账号，邮箱带 run_id 保证唯一，避免影响 account-{{run_id}}@example.org 的重复注册/密码错误用例。extract 变量 other_account_id 为新增变量，不覆盖既有 account_id。"
+        },
+        "coverage": "前置：注册第二个账号（他人账号），201 及 AccountView 字段；提取 other_account_id 供越权用例复用",
+        "basis": "POST /accounts requestBody schema AccountCreate: email(string,maxLength=254,format=email)、password(string,minLength=8,maxLength=64)、nickname(anyOf[string(1..32),null])；201 schema DataResponse[AccountView]，data 必含 id/email/nickname/created_at/updated_at 且不含 password",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": true
+      },
+      {
+        "key": "login-other-account",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "reg-other-account",
+        "case": {
+          "id": null,
+          "title": "前置：登录他人账号并提取 token",
+          "method": "POST",
+          "path": "/auth/login",
+          "path_params": {},
+          "query": {},
+          "headers": {},
+          "body_type": "json",
+          "body": {
+            "email": "other-{{run_id}}@example.org",
+            "password": "OtherPass123"
+          },
+          "extract": [
+            {
+              "var": "other_token",
+              "path": "data.access_token",
+              "required": true
+            }
+          ],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 200
+            },
+            {
+              "type": "json_exists",
+              "path": "data.access_token"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.token_type",
+              "expected": "bearer"
+            },
+            {
+              "type": "json_eq",
+              "path": "data.account_id",
+              "expected": "{{other_account_id}}"
+            }
+          ],
+          "notes": "other_token 用于清理用例（他人账号自删）以及「他人 token 越权访问当前账号」的反向用例，不覆盖既有 token 变量。"
+        },
+        "coverage": "前置：登录他人账号，200 及 TokenView 字段（access_token/account_id/token_type=bearer）；提取 other_token",
+        "basis": "POST /auth/login 200 schema DataResponse[TokenView]: access_token(string)、token_type(string,const=bearer)、account_id(integer)；用于后续本人清理与以他人身份反向越权的鉴权",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": true
+      },
+      {
+        "key": "patch-other-account-denied",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "login-other-account",
+        "case": {
+          "id": null,
+          "title": "修改他人账号昵称被拒绝",
+          "method": "PATCH",
+          "path": "/accounts/{id}",
+          "path_params": {
+            "id": "{{other_account_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "nickname": "越权修改"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 404
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "account_not_found"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            },
+            {
+              "type": "json_not_exists",
+              "path": "data"
+            }
+          ],
+          "notes": "请求体字段值合法（nickname 长度 4，在 1..32 之内），确保返回 404 而非 422；token 属于 current account，目标 id 属于他人账号。"
+        },
+        "coverage": "当前账号 token 修改他人账号昵称 → 404 account_not_found（跨账号写操作被拒绝，且不返回 data）",
+        "basis": "PATCH /accounts/{id} responses.404.description: 「account_not_found: Account does not exist or is not the current account」；404 schema ErrorResponse 必含 error.code(string) 与 error.message(string)；path param id 为 integer，传入 other_account_id；requestBody AccountPatch.nickname(string,minLength=1,maxLength=32) 合法值「越权修改」",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "delete-other-account-denied",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "patch-other-account-denied",
+        "case": {
+          "id": null,
+          "title": "删除他人账号被拒绝",
+          "method": "DELETE",
+          "path": "/accounts/{id}",
+          "path_params": {
+            "id": "{{other_account_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 404
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "account_not_found"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            }
+          ],
+          "notes": "若他人账号被误删，后续「他人账号自行删除」用例将无法返回 204，形成交叉验证。"
+        },
+        "coverage": "当前账号 token 删除他人账号 → 404 account_not_found（他人账号未被软删除）",
+        "basis": "DELETE /accounts/{id} responses.404.description: 「account_not_found: Account does not exist or is not the current account」；404 schema error.code/error.message 必填；path param id integer",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "patch-current-account-by-other-token",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "delete-other-account-denied",
+        "case": {
+          "id": null,
+          "title": "他人 token 修改当前账号被拒绝",
+          "method": "PATCH",
+          "path": "/accounts/{id}",
+          "path_params": {
+            "id": "{{account_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{other_token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "nickname": "越权修改"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 404
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "account_not_found"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            }
+          ],
+          "notes": "other_token 是有效 token（属于他人账号），因此不会是 401；按文档他账号归属校验返回 404 account_not_found。"
+        },
+        "coverage": "他人账号 token 修改当前账号昵称 → 404 account_not_found（反向越权，validation of ownership 对称）",
+        "basis": "PATCH /accounts/{id} responses.404.description: 「account_not_found: Account does not exist or is not the current account」；当前账号 id 由既有 extract account_id 提供（integer），请求体 nickname(string,1..32) 合法",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "delete-current-account-by-other-token",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "patch-current-account-by-other-token",
+        "case": {
+          "id": null,
+          "title": "他人 token 删除当前账号被拒绝",
+          "method": "DELETE",
+          "path": "/accounts/{id}",
+          "path_params": {
+            "id": "{{account_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{other_token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 404
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "account_not_found"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            }
+          ],
+          "notes": "若越权删除生效，紧随其后的既有「删除账号」(9d796404) 期望 204 会失败，从而暴露缺陷；本条不修改当前账号状态。"
+        },
+        "coverage": "他人账号 token 删除当前账号 → 404 account_not_found（当前账号未被他人删除）",
+        "basis": "DELETE /accounts/{id} responses.404.description: 「account_not_found: Account does not exist or is not the current account」；404 schema error.code/error.message 必填；path param id integer（account_id）",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "other-account-self-delete-cleanup",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "delete-current-account-by-other-token",
+        "case": {
+          "id": null,
+          "title": "清理：他人账号自行删除",
+          "method": "DELETE",
+          "path": "/accounts/{id}",
+          "path_params": {
+            "id": "{{other_account_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{other_token}}"
+          },
+          "body_type": "none",
+          "body": null,
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 204
+            }
+          ],
+          "notes": "清理用例，放在越权断言之后、既有当前账号删除用例之前，保证本批用例不遗留额外账号；本条返回 204 同时说明该账号未被前面的越权删除影响。"
+        },
+        "coverage": "清理：他人账号以自身 token 删除自身 → 204，验证账号仍存在且资源被回收",
+        "basis": "DELETE /accounts/{id} responses.204「Successful Response」；description「Soft-delete the account and revoke all of its tokens」；鉴权 HTTPBearer，目标 id 为 other_account_id (integer)",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "other-account-token-revoked",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "other-account-self-delete-cleanup",
+        "case": {
+          "id": null,
+          "title": "清理校验：他人账号删除后其 token 失效",
+          "method": "PATCH",
+          "path": "/accounts/{id}",
+          "path_params": {
+            "id": "{{other_account_id}}"
+          },
+          "query": {},
+          "headers": {
+            "Authorization": "Bearer {{other_token}}"
+          },
+          "body_type": "json",
+          "body": {
+            "nickname": "小王"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 401
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "invalid_token"
+            }
+          ],
+          "notes": "与既有「删除后旧 token 失效」(14b3478d) 同构，但针对他人账号；确认清理后无残留可用凭证。"
+        },
+        "coverage": "清理校验：他人账号删除后其 token 失效 → 401 invalid_token（吊销全部 token 的约束）",
+        "basis": "DELETE /accounts/{id} description「Soft-delete the account and revoke all of its tokens」；PATCH /accounts/{id} responses.401.description「missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.」",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      }
+    ]
+  },
+  "warnings": [],
+  "messages": [
+    {
+      "parts": [
+        {
+          "content": "补测修改、删除他人账号",
+          "timestamp": "2026-12-21T09:08:21.716597Z",
+          "part_kind": "user-prompt"
+        }
+      ],
+      "timestamp": "2026-12-21T09:08:21.716872Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-565d940a88b242abaf0a530c8cdf115b，当前模块 account。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297db-ea52-7515-bb87-73dd5fdf9b1e",
+      "conversation_id": "01a297db-ea52-7515-bb87-73de0a200f1c",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Let me start by listing modules/endpoints/cases.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "tool_name": "list_modules",
+          "args": "{}",
+          "tool_call_id": "call_00_huCZJzet4HDa6DaLHh7G4556",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "list_endpoints",
+          "args": "{}",
+          "tool_call_id": "call_01_nwGTDVqLWbmaVVmYHN2d3523",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "list_cases",
+          "args": "{\"module\": \"account\"}",
+          "tool_call_id": "call_02_W0iWfZjp89Waw246klRs7826",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 1944,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 1664,
+        "output_tokens": 76,
+        "output_reasoning_tokens": 12,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 1664,
+          "prompt_cache_miss_tokens": 280,
+          "reasoning_tokens": 12
+        },
+        "cost": "0.000185184"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:08:22.495915Z",
+      "request_timestamp": "2026-12-21T09:08:21.719826Z",
+      "duration": "PT0.776655S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:08:21Z"
+      },
+      "provider_response_id": "400283b6-bd66-458e-8907-10b325bdf192",
+      "finish_reason": "tool_call",
+      "run_id": "01a297db-ea52-7515-bb87-73dd5fdf9b1e",
+      "conversation_id": "01a297db-ea52-7515-bb87-73de0a200f1c",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "list_modules",
+          "content": [
+            {
+              "name": "account",
+              "count": 9
+            },
+            {
+              "name": "order",
+              "count": 0
+            }
+          ],
+          "tool_call_id": "call_00_huCZJzet4HDa6DaLHh7G4556",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:08:22.508154Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "list_endpoints",
+          "content": [
+            {
+              "method": "POST",
+              "path": "/accounts",
+              "tag": "account",
+              "summary": "Register"
+            },
+            {
+              "method": "DELETE",
+              "path": "/accounts/{id}",
+              "tag": "account",
+              "summary": "Delete Account"
+            },
+            {
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "tag": "account",
+              "summary": "Update Account"
+            },
+            {
+              "method": "POST",
+              "path": "/auth/login",
+              "tag": "account",
+              "summary": "Login"
+            },
+            {
+              "method": "GET",
+              "path": "/orders",
+              "tag": "order",
+              "summary": "List Orders"
+            },
+            {
+              "method": "POST",
+              "path": "/orders",
+              "tag": "order",
+              "summary": "Create Order"
+            },
+            {
+              "method": "DELETE",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Delete Order"
+            },
+            {
+              "method": "GET",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Get Order"
+            },
+            {
+              "method": "PATCH",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Update Order"
+            }
+          ],
+          "tool_call_id": "call_01_nwGTDVqLWbmaVVmYHN2d3523",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:08:22.514309Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "list_cases",
+          "content": [
+            {
+              "id": "72521f54-a18d-4f04-b245-d5c14b16669f",
+              "title": "注册账号",
+              "method": "POST",
+              "path": "/accounts",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "account-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 201
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.email",
+                  "expected": "account-{{run_id}}@example.org"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.nickname",
+                  "expected": null
+                },
+                {
+                  "type": "json_not_exists",
+                  "path": "data.password"
+                }
+              ],
+              "position": 0,
+              "provides": [],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "60899fc7-785c-466b-906f-1c834d9e4c67",
+              "title": "重复注册",
+              "method": "POST",
+              "path": "/accounts",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "account-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 409
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "email_taken"
+                }
+              ],
+              "position": 1,
+              "provides": [],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "c8bebb0c-f271-4651-a556-ee913910a2bc",
+              "title": "密码错误",
+              "method": "POST",
+              "path": "/auth/login",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "account-{{run_id}}@example.org",
+                "password": "wrong-password"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "invalid_credentials"
+                }
+              ],
+              "position": 2,
+              "provides": [],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "6555990f-b656-4037-ac95-a0356868c511",
+              "title": "登录并提取 token 和账号 ID",
+              "method": "POST",
+              "path": "/auth/login",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "account-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [
+                {
+                  "var": "token",
+                  "path": "data.access_token",
+                  "required": true
+                },
+                {
+                  "var": "account_id",
+                  "path": "data.account_id",
+                  "required": true
+                }
+              ],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_exists",
+                  "path": "data.access_token"
+                },
+                {
+                  "type": "json_exists",
+                  "path": "data.account_id"
+                }
+              ],
+              "position": 3,
+              "provides": [
+                "token",
+                "account_id"
+              ],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "ba435018-dcc5-4685-a575-6206610cf504",
+              "title": "修改昵称",
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "json",
+              "body": {
+                "nickname": "小王"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.nickname",
+                  "expected": "小王"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.id",
+                  "expected": "{{account_id}}"
+                }
+              ],
+              "position": 4,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "token"
+              ]
+            },
+            {
+              "id": "c9636c0f-60ee-4f8f-9207-40ee3586cd34",
+              "title": "无 token 修改昵称",
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "nickname": "小王"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "missing_token"
+                }
+              ],
+              "position": 5,
+              "provides": [],
+              "requires": [
+                "account_id"
+              ]
+            },
+            {
+              "id": "a71a1d67-f14f-4748-85ee-5c18a84a2821",
+              "title": "无效 token 修改昵称",
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer invalid"
+              },
+              "body_type": "json",
+              "body": {
+                "nickname": "小王"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "invalid_token"
+                }
+              ],
+              "position": 6,
+              "provides": [],
+              "requires": [
+                "account_id"
+              ]
+            },
+            {
+              "id": "9d796404-5ce0-4536-a242-25c8287fcf47",
+              "title": "删除账号",
+              "method": "DELETE",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 204
+                }
+              ],
+              "position": 7,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "token"
+              ]
+            },
+            {
+              "id": "14b3478d-289e-48fa-90ea-ba817bdd881f",
+              "title": "删除后旧 token 失效",
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "json",
+              "body": {
+                "nickname": "小王"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "invalid_token"
+                }
+              ],
+              "position": 8,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "token"
+              ]
+            }
+          ],
+          "tool_call_id": "call_02_W0iWfZjp89Waw246klRs7826",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:08:22.520100Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-21T09:08:22.520941Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-565d940a88b242abaf0a530c8cdf115b，当前模块 account。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297db-ea52-7515-bb87-73dd5fdf9b1e",
+      "conversation_id": "01a297db-ea52-7515-bb87-73de0a200f1c",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Now let's read the endpoint specs for PATCH /accounts/{id} and DELETE /accounts/{id}, and also POST /accounts and POST /auth/login (to prepare a second account).",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"PATCH\", \"path\": \"/accounts/{id}\"}",
+          "tool_call_id": "call_00_8aizwL6OgnwX7hQBZiLk1844",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"DELETE\", \"path\": \"/accounts/{id}\"}",
+          "tool_call_id": "call_01_bSwYl5Fe4IdaODdTdXpI9859",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"POST\", \"path\": \"/accounts\"}",
+          "tool_call_id": "call_02_toyx4EcsgE71FpuLttwl1398",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"POST\", \"path\": \"/auth/login\"}",
+          "tool_call_id": "call_03_AqkEc5Vt7nyh6xmiLU891572",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 3508,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 1920,
+        "output_tokens": 247,
+        "output_reasoning_tokens": 39,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 1920,
+          "prompt_cache_miss_tokens": 1588,
+          "reasoning_tokens": 39
+        },
+        "cost": "0.00078432"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:08:23.302828Z",
+      "request_timestamp": "2026-12-21T09:08:22.525478Z",
+      "duration": "PT0.778002S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:08:22Z"
+      },
+      "provider_response_id": "3200d35e-630e-4217-bc0c-b4cbc25b564f",
+      "finish_reason": "tool_call",
+      "run_id": "01a297db-ea52-7515-bb87-73dd5fdf9b1e",
+      "conversation_id": "01a297db-ea52-7515-bb87-73de0a200f1c",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "account"
+            ],
+            "summary": "Update Account",
+            "description": "Update one or more fields. Send a null nickname to clear it.",
+            "operationId": "update_account_accounts__id__patch",
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ],
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "title": "Id"
+                }
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "nickname": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 32,
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Nickname"
+                      },
+                      "password": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 8,
+                        "title": "Password"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "minProperties": 1,
+                    "title": "AccountPatch"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "email": {
+                              "type": "string",
+                              "title": "Email"
+                            },
+                            "nickname": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Nickname"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "email",
+                            "nickname",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "AccountView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[AccountView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "account_not_found: Account does not exist or is not the current account.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_00_8aizwL6OgnwX7hQBZiLk1844",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:08:23.312942Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "account"
+            ],
+            "summary": "Delete Account",
+            "description": "Soft-delete the account and revoke all of its tokens. Existing orders are retained.",
+            "operationId": "delete_account_accounts__id__delete",
+            "security": [
+              {
+                "HTTPBearer": []
+              }
+            ],
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "title": "Id"
+                }
+              }
+            ],
+            "responses": {
+              "204": {
+                "description": "Successful Response"
+              },
+              "401": {
+                "description": "missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.",
+                "headers": {
+                  "WWW-Authenticate": {
+                    "schema": {
+                      "type": "string",
+                      "const": "Bearer"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "account_not_found: Account does not exist or is not the current account.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_01_bSwYl5Fe4IdaODdTdXpI9859",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:08:23.317951Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "account"
+            ],
+            "summary": "Register",
+            "operationId": "register_accounts_post",
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "email": {
+                        "type": "string",
+                        "maxLength": 254,
+                        "format": "email",
+                        "title": "Email"
+                      },
+                      "password": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 8,
+                        "title": "Password"
+                      },
+                      "nickname": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 32,
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Nickname"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "email",
+                      "password"
+                    ],
+                    "title": "AccountCreate"
+                  }
+                }
+              },
+              "required": true
+            },
+            "responses": {
+              "201": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "email": {
+                              "type": "string",
+                              "title": "Email"
+                            },
+                            "nickname": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Nickname"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "email",
+                            "nickname",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "AccountView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[AccountView]"
+                    }
+                  }
+                }
+              },
+              "409": {
+                "description": "email_taken: Email is already registered.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_02_toyx4EcsgE71FpuLttwl1398",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:08:23.322833Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "account"
+            ],
+            "summary": "Login",
+            "operationId": "login_auth_login_post",
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "email": {
+                        "type": "string",
+                        "maxLength": 254,
+                        "format": "email",
+                        "title": "Email"
+                      },
+                      "password": {
+                        "type": "string",
+                        "title": "Password"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "email",
+                      "password"
+                    ],
+                    "title": "Login"
+                  }
+                }
+              },
+              "required": true
+            },
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "access_token": {
+                              "type": "string",
+                              "title": "Access Token"
+                            },
+                            "token_type": {
+                              "type": "string",
+                              "const": "bearer",
+                              "title": "Token Type",
+                              "default": "bearer"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "access_token",
+                            "account_id"
+                          ],
+                          "title": "TokenView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[TokenView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "invalid_credentials: Invalid email or password.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_03_AqkEc5Vt7nyh6xmiLU891572",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:08:23.327701Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-21T09:08:23.328479Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-565d940a88b242abaf0a530c8cdf115b，当前模块 account。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297db-ea52-7515-bb87-73dd5fdf9b1e",
+      "conversation_id": "01a297db-ea52-7515-bb87-73de0a200f1c",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Now we need to add test cases for: 修改他人账号 (PATCH another account), 删除他人账号 (DELETE another account).\n\nExisting cases order:\n0. 注册账号 (creates account with email account-{{run_id}}@example.org) — no extract of account_id! Interesting: extract is empty. It only asserts. account_id extracted at login (position 3).\n1. 重复注册\n2. 密码错误\n3. 登录并提取 token 和账号 ID → token, account_id\n4. 修改昵称\n5. 无 token 修改昵称\n6. 无效 token 修改昵称\n7. 删除账号 → 204\n8. 删除后旧 token 失效 → 401 invalid_token\n\nNote case 7 deletes the account, and case 8 relies on that. So the account is deleted at position 7. Any new \"他人账号\" cases need a second account. Where to insert?\n\nImportant: the existing account is deleted at position 7. The \"他人账号\" scenarios: current account A (token from login of account-{{run_id}}@example.org) trying to PATCH/DELETE account B (the other account) — spec says 404 account_not_found \"Account does not exist or is not the current account\". So PATCH /accounts/{other_id} with token of A → 404 account_not_found. Same for DELETE → 404 account_not_found.\n\nAlso consider: after DELETE of other account by A fails, the other account should still exist — we could verify by the other account's token still being valid, e.g. PATCH itself with its own token → 200. And cleanup: delete the other account at the end (with its own token) → 204.\n\nOrdering constraints: account A is deleted at position 7 and its token is invalidated at 7/8. So cases involving token A must happen before position 7. The current-account deletion cases must be before 7. So insert the \"他人账号\" prerequisite (register account B + login B) and PATCH/DELETE other's account before position 7? But careful: the instruction says \"新建资源应放在依赖已有资源数量的断言之后，账号清理之前，必要时补清理用例\".\n\nHmm, but do we need to register account B? Yes, need another account's id. We need to register B (create) and login B to get token B (for cleanup deletion of B). Actually we could get B's account_id directly from registration response (data.id) without login. But for cleanup we need B's token to delete B itself. So login B needed for cleanup. Or cleanup could be... only the owner can delete their account (404 otherwise). So yes, login B needed.\n\nWait — alternatively could the \"他人账号\" be targeted using a non-existent ID? The spec says 404 account_not_found: \"Account does not exist or is not the current account\" — a nonexistent id also gives 404. But the user asked specifically 修改、删除他人账号, which implies real other account exists. Better to test with a real other account (注册 B), which gives a real cross-account ownership test.\n\nPlan:\n\nInsert before position 7 (删除账号)?\n\nActually where exactly? Considerations:\n- The \"他人账号\" cases use token A (account A) which is valid until case 7. So must be before case 7.\n- But also they don't disturb account A. They create account B as new resource. Per instructions \"新建资源应放在依赖已有资源数量的断言之后，账号清理之前\" — there are no count-based assertions here. Place the new block after the last case that uses token A and before case 7 (删除账号). Actually inserting before case 7 means after position 6 (无效 token 修改昵称, id a71a1d67...).\n\nBut wait — there's a subtlety: does creating account B with a different email affect case 1 (重复注册)? No.\n\nAlternative: insert after case 8 (删除后旧 token 失效) — but then token A is revoked so we can't test \"修改他人账号\" with A's token. We could use B's token to attack A's account (which is deleted → 404 either way, ambiguous). Better before case 7.\n\nSo insert_after: \"a71a1d67-f14f-4748-85ee-5c18a84a2821\" (position 6). The new cases:\n\n1. [prerequisite] 注册他人账号（前置）：POST /accounts, email: other-{{run_id}}@example.org, password DemoTaken? Use \"DemoPass456\"? Must be 8-64 chars. Use \"OtherPass123\". Extract var: other_account_id from data.id. Assertions: 201, data.email eq, data.nickname null (not provided → null; consistent with existing case 0), json_not_exists data.password. Also data.id json_exists.\n\nNote: don't override existing extract variables (token, account_id). Use new names: other_account_id, other_token.\n\n2. 登录他人账号并提取 token（前置）：POST /auth/login with other email/password; extract other_token from data.access_token. Assertions 200, json_exists, data.account_id exists. Actually we could also assert data.account_id == {{other_account_id}}? Hmm, cross-check; that's fine.\n\nShould these be separate cases or combined? Two separate is fine, both is_prerequisite=true.\n\n3. 修改他人账号昵称 → PATCH /accounts/{{other_account_id}} with Authorization Bearer {{token}} (account A's token), body {nickname: \"越权修改\"} → 404, error.code == \"account_not_found\". HTTPBearer header required? Note 401 responses mention WWW-Authenticate; 404 body is ErrorResponse. Assertions: status 404, json_eq error.code account_not_found.\n\n4. 删除他人账号 → DELETE /accounts/{{other_account_id}} with A's token → 404, error.code account_not_found.\n\n5. Verification/cleanup: 他人账号仍有效且可自行删除? After the failed cross-account delete, verify that account B still exists and unchanged: maybe PATCH B itself with other_token to verify existence → 200. Or just check B can delete itself (cleanup): DELETE /accounts/{{other_account_id}} with Bearer {{other_token}} → 204. Then verify B's token is revoked: PATCH with other_token → 401 invalid_token. That's a nice extra. And also check B's nickname wasn't modified? We could do a PATCH by owner asserting nickname... but careful not to change state. Actually we could have owner PATCH B's nickname to something and assert 200 — that verifies B exists and cross-account modification did not take effect (we set a value, not verifying old value unchanged). Better: verify via B's own PATCH that nickname is still null? We can't GET account. There's no GET /accounts/{id} endpoint. So verify B exists: owner PATCH nickname → 200. Hmm, but if we set nickname \"他人账号\" then cannot assert the之前的越权修改未生效. Alternative: cross-account PATCH attempts with nickname \"越权修改\"; if it worked, then owner's... we can't read. So simplest: assert 404 code, and the fact that owner can still delete B afterward (204) shows B still exists.\n\nLet's structure:\n\nCase A (prereq): 注册他人账号 → extract other_account_id\nCase B (prereq): 登录他人账号 → extract other_token\nCase C: 修改他人账号昵称被拒绝 (404 account_not_found)\nCase D: 删除他人账号被拒绝 (404 account_not_found)\nCase E (cleanup): 他人账号自行删除 → DELETE with other_token → 204\nCase F (cleanup): 他人账号删除后 token 失效 → PATCH with other_token on other_account_id → 401 invalid_token (existing case 8 covers this pattern for account A but for other token; is it needed? It's a cleanup verification, mildly redundant. Keep it? It verifies account B cleanup fully. I'd include—it's the parallel behavior; but maybe keep minimal. I'll include as it confirms cleanup.)\n\nHmm, wait: the instruction says \"必要时补清理用例\" — yes, delete other account as cleanup.\n\nAlso, should we add case for modifying own account with... already covered. What about PATCH other account with missing token? Covered pattern (no token → 401 missing_token) at case 5 for own account; auth check presumably happens before ownership. Could add \"无 token 删除他人账号\"? That's redundant-ish. Maybe add one: DELETE other's account without token → 401 missing_token. Hmm the user asked \"补测修改、删除他人账号\". I think two main cases + prereq + cleanup suffice. Maybe also add: invalid token on DELETE other account? Skip, keep focused.\n\nActually, consider also the ownership check ordering: when targeting another account with an invalid token — is 401 or 404? Not covered by docs clearly; skip (would need confirmation). Don't add.\n\nNow also, does the 404 response have WWW-Authenticate? No, only 401 has header. We could assert on 404 header not present? Assertions support only status_eq, json_eq, json_exists/not_exists. No header assertions. OK.\n\nBasis for cases: cite schema: PATCH /accounts/{id} 404 response description \"account_not_found: Account does not exist or is not the current account\", error.code string path error.code; path param id integer; DELETE same. Register: AccountCreate properties email (string maxLength 254 format email), password (minLength 8 maxLength 64), nickname nullable; 201 response AccountView fields, no password field. Login: TokenView access_token, account_id.\n\nThe id path param is integer; {{other_account_id}} is extracted from data.id which is integer. Good.\n\nNow also check the assertions: for register, `data.nickname` expected null — consistent with existing case 0.\n\nNote about the note \"不要覆盖已有 extract 变量\": new vars: other_account_id, other_token. Fine.\n\ninsert_after: first new case insert_after = \"a71a1d67-f14f-4748-85ee-5c18a84a2821\"; subsequent cases insert_after = previous key (in-batch key).\n\nWait — careful: if I insert the block before case 7 (删除账号), the order will be:\n\n... 6 无效 token 修改昵称\n7(new) 注册他人账号 (prereq)\n8(new) 登录他人账号 (prereq)\n9(new) 修改他人账号昵称 404\n10(new) 删除他人账号 404\n11(new) 他人账号自行删除 204 (cleanup)\n12(new) 他人账号删除后 token 失效 401 (cleanup)\n13(was 7) 删除账号 204\n14(was 8) 删除后旧 token 失效 401\n\nSide-effect check: creating account B before deleting account A — no count assertions; fine. account A deletion unaffected.\n\nHmm one risk: 注册他人账号 uses email other-{{run_id}}@example.org — unique per run. Good. Password \"OtherPass123\" 12 chars.\n\nOne more consideration: could the cross-account PATCH accidentally succeed and change B's nickname? Then B still deleted later, fine.\n\nAlso consider whether to use {{account_id}} as path param for a \"修改他人账号\" test with other token (B attacks A)? That's symmetric: PATCH /accounts/{{account_id}} with Bearer {{other_token}} → 404 account_not_found. This tests the reverse direction too. Might be worth one case: \"他人 token 修改当前账号被拒绝\". The user said 修改、删除他人账号 — from the perspective of the current account attacking others. Reverse would be extra. I could add one extra coverage point: 修改他人账号 with A token (main), plus maybe reverse not necessary. Keep it focused to avoid bloat but maybe add one more: 删除他人账号 with A token (main). I'll add reverse-direction case? Hmm... \"补测修改、删除他人账号\" — I'll add the two main cases, plus maybe one reverse for PATCH. I think it's reasonable to include both directions for PATCH? Let me not overdo; but actually a reverse test costs nothing and strengthens ownership check coverage. I'll include: \"他人 token 修改当前账号昵称被拒绝\" → 404 account_not_found. Hmm, but is that \"修改他人账号\"? From B's perspective, A is 他人. Yes it is — modifies another account (A) using B's token. I'll include it, and also reverse DELETE: B tries DELETE /accounts/{{account_id}} → 404, and then important verification: account A still exists — which we verify afterward at case \"删除账号\" (204)? Wait order: reverse tests before A's deletion. After B attempted to delete A (404), later A deletes itself with 204, proving A still exists. That's a good check.\n\nBut careful: if reverse tests are placed before A's self-delete, and if A were actually deleted by B (bug), then case \"删除账号\" would return 404 instead of 204, failing → good detection.\n\nSo block of new cases (inserted after a71a1d67):\n\n1. key: acc-register-other (prereq) — 注册他人账号\n2. key: acc-login-other (prereq) — 登录他人账号提取 token\n3. key: acc-patch-other-account — 修改他人账号昵称被拒绝 (A token → B id)\n4. key: acc-delete-other-account — 删除他人账号被拒绝 (A token → B id)\n5. key: acc-other-patch-current — 他人 token 修改当前账号被拒绝 (B token → A id)\n6. key: acc-other-delete-current — 他人 token 删除当前账号被拒绝 (B token → A id)\n7. key: acc-other-cleanup-delete — 他人账号自行删除 (B token → B id) 204 (cleanup)\n8. key: acc-other-cleanup-token-revoked — 他人账号删除后其 token 失效 (B token → B id PATCH) 401 invalid_token\n\nThat's 8 new cases. Reasonable.\n\nCase 6: B token DELETE /accounts/{{account_id}} → 404 account_not_found. Note: this is important before A's own deletion — prove A survives (case 7 at position 13 returns 204).\n\nCleanup case 7: B deletes itself → 204. Case 8 verifies B's token revoked → 401 invalid_token.\n\nAssertions details:\n\nCase 1: POST /accounts body {\"email\":\"other-{{run_id}}@example.org\",\"password\":\"OtherPass123\"} \nassertions: status 201; json_eq data.email \"other-{{run_id}}@example.org\"; json_eq data.nickname null; json_exists data.id; json_exists data.created_at; json_exists data.updated_at; json_not_exists data.password.\nextract: other_account_id ← data.id (required true).\n\nCase 2: POST /auth/login body {\"email\":\"other-{{run_id}}@example.org\",\"password\":\"OtherPass123\"}\nassertions: 200; json_exists data.access_token; json_eq data.account_id \"{{other_account_id}}\"? Careful: comparing integer to string template \"{{other_account_id}}\" — existing case 4 asserts json_eq data.id expected \"{{account_id}}\" so templating handles numeric var substitute as number presumably. Existing uses \"{{account_id}}\" for data.id. So use same pattern: json_eq path data.account_id expected \"{{other_account_id}}\". Hmm safer to just json_exists. But existing convention asserts equality with string template. I'll use json_eq data.account_id \"{{other_account_id}}\". Hmm, risk: if the template substitution yields string \"5\" vs number 5 mismatch. Existing case ba435018 asserts data.id == \"{{account_id}}\" where data.id is integer and account_id came from data.account_id integer — so that pattern already exists and presumably works. OK.\nAlso assert json_eq data.token_type \"bearer\"? const bearer default. Could assert; nice schema coverage. Include json_eq data.token_type \"bearer\".\nextract: other_token ← data.access_token (required).\n\nCase 3: PATCH /accounts/{{other_account_id}}, headers Authorization: Bearer {{token}}, body {\"nickname\":\"越权修改\"}\nassertions: status 404; json_eq error.code \"account_not_found\"; json_exists error.message.\nAlso assert json_not_exists data? For 404 there's no data key — assert json_not_exists \"data\" maybe. Fine to include.\n\nCase 4: DELETE /accounts/{{other_account_id}}, headers Bearer {{token}}, body none\nassertions: 404; json_eq error.code account_not_found; json_exists error.message.\n\nCase 5: PATCH /accounts/{{account_id}}, Bearer {{other_token}}, body {\"nickname\":\"越权修改\"} → 404 account_not_found.\n\nCase 6: DELETE /accounts/{{account_id}}, Bearer {{other_token}} → 404 account_not_found.\n\nCase 7: DELETE /accounts/{{other_account_id}}, Bearer {{other_token}} → 204.\n\nCase 8: PATCH /accounts/{{other_account_id}}, Bearer {{other_token}}, body {\"nickname\":\"小王\"} → 401 invalid_token.\n\nnow confirmation_note? Everything here is documented: 404 account_not_found description \"Account does not exist or is not the current account\". That covers cross-account attempt → 404 with code account_not_found. Good, no confirmation needed.\n\nHmm, but one thing: does 404 apply to cross-account (not leaking existence)? Yes, doc explicitly says \"or is not the current account\". So documented. needs_confirmation = false.\n\nWait, one nuance: what error precedence — invalid token with other account id: doc says 401 for invalid token. Not tested. Fine.\n\nShould the PATCH cross-account case test field validation? no.\n\nCoverage points / covered existing: The final_result needs \"covered\" array with existing case UUIDs for points already covered. Existing covered points: 401 missing_token (c9636c0f), 401 invalid_token (a71a1d67), own PATCH 200 (ba435018), DELETE own 204 (9d796404), delete-revokes-token (14b3478d). List these as covered points with their case IDs.\n\nNow write final_result with summary, covered, drafts.\n\nTotal draft count 8.\n\nNote requirement \"每条 basis 引用具体 schema 字段或约束\" — cite e.g. \"PATCH /accounts/{id} responses.404.description: 'account_not_found: Account does not exist or is not the current account'; responses.404 schema error.code (string) + error.message; path param id: integer\".\n\nLet's write it out.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "tool_name": "final_result",
+          "args": "{\"summary\": \"已核对 PATCH/DELETE /accounts/{id} 的 OpenAPI 声明：两者均为 HTTPBearer 鉴权，404 明确声明为「account_not_found: Account does not exist or is not the current account」，因此跨账号修改/删除他人账号有确定断言依据（404 + error.code=account_not_found）。现有 9 条用例只覆盖了本人账号的 200/204、无 token 401、无效 token 401 及删除后 token 失效，没有任何「他人账号」越权场景。\\n\\n新增一组 8 条用例，插入在「无效 token 修改昵称」(a71a1d67) 之后、「删除账号」(9d796404) 之前，顺序推演如下：\\n1) 前置：注册第二个账号 other-{{run_id}}@example.org，extract other_account_id；\\n2) 前置：登录该账号，extract other_token（供后续清理与反向越权使用）；\\n3) 当前账号 token 修改他人账号昵称 → 404 account_not_found；\\n4) 当前账号 token 删除他人账号 → 404 account_not_found；\\n5) 他人 token 修改当前账号昵称 → 404 account_not_found；\\n6) 他人 token 删除当前账号 → 404 account_not_found（若越权删除生效，则后续原有「删除账号」用例的 204 会失败，形成隐式交叉验证）；\\n7) 清理：他人账号用自身 token 删除自身 → 204（同时说明其未被越权删除、仍存在）；\\n8) 清理校验：他人账号删除后其 token 失效 → 401 invalid_token。\\n新 extract 变量 other_account_id / other_token 与既有 token / account_id 不冲突；新账号邮箱带 {{run_id}} 保证唯一，且不影响「重复注册」「密码错误」等既有用例的邮箱。所有行为均在 OpenAPI 文档中有明确声明，无需 confirmation。\", \"covered\": [{\"point\": \"本人修改昵称 200（PATCH /accounts/{id}，Authorization: Bearer token）\", \"case_id\": \"ba435018-dcc5-4685-a575-6206610cf504\"}, {\"point\": \"缺失 token 修改账号 → 401 missing_token\", \"case_id\": \"c9636c0f-60ee-4f8f-9207-40ee3586cd34\"}, {\"point\": \"无效 token 修改账号 → 401 invalid_token\", \"case_id\": \"a71a1d67-f14f-4748-85ee-5c18a84a2821\"}, {\"point\": \"本人删除账号 → 204（软删除并吊销全部 token）\", \"case_id\": \"9d796404-5ce0-4536-a242-25c8287fcf47\"}, {\"point\": \"删除账号后旧 token 失效 → 401 invalid_token\", \"case_id\": \"14b3478d-289e-48fa-90ea-ba817bdd881f\"}, {\"point\": \"注册账号 201 及 AccountView 字段（nickname 为 null、不返回 password）\", \"case_id\": \"72521f54-a18d-4f04-b245-d5c14b16669f\"}, {\"point\": \"登录 200 提取 access_token 与 account_id\", \"case_id\": \"6555990f-b656-4037-ac95-a0356868c511\"}], \"drafts\": [{\"key\": \"reg-other-account\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"a71a1d67-f14f-4748-85ee-5c18a84a2821\", \"coverage\": \"前置：注册第二个账号（他人账号），201 及 AccountView 字段；提取 other_account_id 供越权用例复用\", \"basis\": \"POST /accounts requestBody schema AccountCreate: email(string,maxLength=254,format=email)、password(string,minLength=8,maxLength=64)、nickname(anyOf[string(1..32),null])；201 schema DataResponse[AccountView]，data 必含 id/email/nickname/created_at/updated_at 且不含 password\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": true, \"case\": {\"id\": null, \"title\": \"前置：注册他人账号\", \"method\": \"POST\", \"path\": \"/accounts\", \"path_params\": {}, \"query\": {}, \"headers\": {}, \"body_type\": \"json\", \"body\": {\"email\": \"other-{{run_id}}@example.org\", \"password\": \"OtherPass123\"}, \"extract\": [{\"var\": \"other_account_id\", \"path\": \"data.id\", \"required\": true}], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 201}, {\"type\": \"json_eq\", \"path\": \"data.email\", \"expected\": \"other-{{run_id}}@example.org\"}, {\"type\": \"json_eq\", \"path\": \"data.nickname\", \"expected\": null}, {\"type\": \"json_exists\", \"path\": \"data.id\"}, {\"type\": \"json_exists\", \"path\": \"data.created_at\"}, {\"type\": \"json_exists\", \"path\": \"data.updated_at\"}, {\"type\": \"json_not_exists\", \"path\": \"data.password\"}], \"notes\": \"为跨账号越权用例准备独立账号，邮箱带 run_id 保证唯一，避免影响 account-{{run_id}}@example.org 的重复注册/密码错误用例。extract 变量 other_account_id 为新增变量，不覆盖既有 account_id。\"}}, {\"key\": \"login-other-account\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"reg-other-account\", \"coverage\": \"前置：登录他人账号，200 及 TokenView 字段（access_token/account_id/token_type=bearer）；提取 other_token\", \"basis\": \"POST /auth/login 200 schema DataResponse[TokenView]: access_token(string)、token_type(string,const=bearer)、account_id(integer)；用于后续本人清理与以他人身份反向越权的鉴权\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": true, \"case\": {\"id\": null, \"title\": \"前置：登录他人账号并提取 token\", \"method\": \"POST\", \"path\": \"/auth/login\", \"path_params\": {}, \"query\": {}, \"headers\": {}, \"body_type\": \"json\", \"body\": {\"email\": \"other-{{run_id}}@example.org\", \"password\": \"OtherPass123\"}, \"extract\": [{\"var\": \"other_token\", \"path\": \"data.access_token\", \"required\": true}], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 200}, {\"type\": \"json_exists\", \"path\": \"data.access_token\"}, {\"type\": \"json_eq\", \"path\": \"data.token_type\", \"expected\": \"bearer\"}, {\"type\": \"json_eq\", \"path\": \"data.account_id\", \"expected\": \"{{other_account_id}}\"}], \"notes\": \"other_token 用于清理用例（他人账号自删）以及「他人 token 越权访问当前账号」的反向用例，不覆盖既有 token 变量。\"}}, {\"key\": \"patch-other-account-denied\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"login-other-account\", \"coverage\": \"当前账号 token 修改他人账号昵称 → 404 account_not_found（跨账号写操作被拒绝，且不返回 data）\", \"basis\": \"PATCH /accounts/{id} responses.404.description: 「account_not_found: Account does not exist or is not the current account」；404 schema ErrorResponse 必含 error.code(string) 与 error.message(string)；path param id 为 integer，传入 other_account_id；requestBody AccountPatch.nickname(string,minLength=1,maxLength=32) 合法值「越权修改」\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false, \"case\": {\"id\": null, \"title\": \"修改他人账号昵称被拒绝\", \"method\": \"PATCH\", \"path\": \"/accounts/{id}\", \"path_params\": {\"id\": \"{{other_account_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"json\", \"body\": {\"nickname\": \"越权修改\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 404}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"account_not_found\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}, {\"type\": \"json_not_exists\", \"path\": \"data\"}], \"notes\": \"请求体字段值合法（nickname 长度 4，在 1..32 之内），确保返回 404 而非 422；token 属于 current account，目标 id 属于他人账号。\"}}, {\"key\": \"delete-other-account-denied\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"patch-other-account-denied\", \"coverage\": \"当前账号 token 删除他人账号 → 404 account_not_found（他人账号未被软删除）\", \"basis\": \"DELETE /accounts/{id} responses.404.description: 「account_not_found: Account does not exist or is not the current account」；404 schema error.code/error.message 必填；path param id integer\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false, \"case\": {\"id\": null, \"title\": \"删除他人账号被拒绝\", \"method\": \"DELETE\", \"path\": \"/accounts/{id}\", \"path_params\": {\"id\": \"{{other_account_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{token}}\"}, \"body_type\": \"none\", \"body\": null, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 404}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"account_not_found\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}], \"notes\": \"若他人账号被误删，后续「他人账号自行删除」用例将无法返回 204，形成交叉验证。\"}}, {\"key\": \"patch-current-account-by-other-token\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"delete-other-account-denied\", \"coverage\": \"他人账号 token 修改当前账号昵称 → 404 account_not_found（反向越权，validation of ownership 对称）\", \"basis\": \"PATCH /accounts/{id} responses.404.description: 「account_not_found: Account does not exist or is not the current account」；当前账号 id 由既有 extract account_id 提供（integer），请求体 nickname(string,1..32) 合法\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false, \"case\": {\"id\": null, \"title\": \"他人 token 修改当前账号被拒绝\", \"method\": \"PATCH\", \"path\": \"/accounts/{id}\", \"path_params\": {\"id\": \"{{account_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{other_token}}\"}, \"body_type\": \"json\", \"body\": {\"nickname\": \"越权修改\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 404}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"account_not_found\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}], \"notes\": \"other_token 是有效 token（属于他人账号），因此不会是 401；按文档他账号归属校验返回 404 account_not_found。\"}}, {\"key\": \"delete-current-account-by-other-token\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"patch-current-account-by-other-token\", \"coverage\": \"他人账号 token 删除当前账号 → 404 account_not_found（当前账号未被他人删除）\", \"basis\": \"DELETE /accounts/{id} responses.404.description: 「account_not_found: Account does not exist or is not the current account」；404 schema error.code/error.message 必填；path param id integer（account_id）\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false, \"case\": {\"id\": null, \"title\": \"他人 token 删除当前账号被拒绝\", \"method\": \"DELETE\", \"path\": \"/accounts/{id}\", \"path_params\": {\"id\": \"{{account_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{other_token}}\"}, \"body_type\": \"none\", \"body\": null, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 404}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"account_not_found\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}], \"notes\": \"若越权删除生效，紧随其后的既有「删除账号」(9d796404) 期望 204 会失败，从而暴露缺陷；本条不修改当前账号状态。\"}}, {\"key\": \"other-account-self-delete-cleanup\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"delete-current-account-by-other-token\", \"coverage\": \"清理：他人账号以自身 token 删除自身 → 204，验证账号仍存在且资源被回收\", \"basis\": \"DELETE /accounts/{id} responses.204「Successful Response」；description「Soft-delete the account and revoke all of its tokens」；鉴权 HTTPBearer，目标 id 为 other_account_id (integer)\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false, \"case\": {\"id\": null, \"title\": \"清理：他人账号自行删除\", \"method\": \"DELETE\", \"path\": \"/accounts/{id}\", \"path_params\": {\"id\": \"{{other_account_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{other_token}}\"}, \"body_type\": \"none\", \"body\": null, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 204}], \"notes\": \"清理用例，放在越权断言之后、既有当前账号删除用例之前，保证本批用例不遗留额外账号；本条返回 204 同时说明该账号未被前面的越权删除影响。\"}}, {\"key\": \"other-account-token-revoked\", \"action\": \"create\", \"target_case_id\": null, \"insert_after\": \"other-account-self-delete-cleanup\", \"coverage\": \"清理校验：他人账号删除后其 token 失效 → 401 invalid_token（吊销全部 token 的约束）\", \"basis\": \"DELETE /accounts/{id} description「Soft-delete the account and revoke all of its tokens」；PATCH /accounts/{id} responses.401.description「missing_token: Bearer header missing or malformed. invalid_token: token invalid or revoked.」\", \"needs_confirmation\": false, \"confirmation_note\": null, \"is_prerequisite\": false, \"case\": {\"id\": null, \"title\": \"清理校验：他人账号删除后其 token 失效\", \"method\": \"PATCH\", \"path\": \"/accounts/{id}\", \"path_params\": {\"id\": \"{{other_account_id}}\"}, \"query\": {}, \"headers\": {\"Authorization\": \"Bearer {{other_token}}\"}, \"body_type\": \"json\", \"body\": {\"nickname\": \"小王\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 401}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"invalid_token\"}], \"notes\": \"与既有「删除后旧 token 失效」(14b3478d) 同构，但针对他人账号；确认清理后无残留可用凭证。\"}}]}",
+          "tool_call_id": "call_00_fmFlCtMxqnrG5KubOWoE9878",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 5825,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 3712,
+        "output_tokens": 7745,
+        "output_reasoning_tokens": 4117,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 3712,
+          "prompt_cache_miss_tokens": 2113,
+          "reasoning_tokens": 4117
+        },
+        "cost": "0.009950172"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:08:47.629160Z",
+      "request_timestamp": "2026-12-21T09:08:23.333331Z",
+      "duration": "PT24.296256S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:08:23Z"
+      },
+      "provider_response_id": "dd82c704-1afd-463e-acab-16bcec1e42c5",
+      "finish_reason": "tool_call",
+      "run_id": "01a297db-ea52-7515-bb87-73dd5fdf9b1e",
+      "conversation_id": "01a297db-ea52-7515-bb87-73de0a200f1c",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "final_result",
+          "content": "Final result processed.",
+          "tool_call_id": "call_00_fmFlCtMxqnrG5KubOWoE9878",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:08:47.643466Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return"
+        }
+      ],
+      "timestamp": "2026-12-21T09:08:47.643583Z",
+      "instructions": null,
+      "kind": "request",
+      "run_id": "01a297db-ea52-7515-bb87-73dd5fdf9b1e",
+      "conversation_id": "01a297db-ea52-7515-bb87-73de0a200f1c",
+      "metadata": null,
+      "state": "complete"
+    }
+  ],
+  "usage": {
+    "input_tokens": 11277,
+    "cache_write_tokens": 0,
+    "cache_write_1h_tokens": 0,
+    "cache_read_tokens": 7296,
+    "output_tokens": 8068,
+    "output_reasoning_tokens": 4168,
+    "input_audio_tokens": 0,
+    "cache_audio_read_tokens": 0,
+    "output_audio_tokens": 0,
+    "audio_seconds": 0.0,
+    "details": {
+      "prompt_cache_hit_tokens": 7296,
+      "prompt_cache_miss_tokens": 3981,
+      "reasoning_tokens": 4168
+    },
+    "cost": "0.010919676",
+    "requests": 3,
+    "tool_calls": 7
+  }
+}

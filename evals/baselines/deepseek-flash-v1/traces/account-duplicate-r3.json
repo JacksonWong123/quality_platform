@@ -1,0 +1,1347 @@
+{
+  "drafts": {
+    "summary": "针对 account 模块重复注册场景补测：核对 POST /accounts 的 409 schema（ErrorResponse.error 必填 code+message）与 409 描述 email_taken: Email is already registered.，以及 /auth/login 200 TokenView 必填 access_token/account_id。已覆盖点引用现有「重复注册」12c3ebf2。草稿：更新已有重复注册用例补齐 error.message 断言（输入不变）；新增同邮箱不同密码重复注册、重复注册失败后原账号仍可登录两条可执行用例，插入在「重复注册」之后；另新增邮箱大小写变体用例标 needs_confirmation 且不对未声明行为下断言。未覆盖已有 extract 变量（token/account_id），新用例不产生需清理的持久资源（大小写变体若返回 201 建号已在说明中提示）。",
+    "covered": [
+      {
+        "point": "重复注册返回 409 且 error.code=email_taken",
+        "case_id": "12c3ebf2-3d55-4f08-a0a0-f28c642fe2ac"
+      },
+      {
+        "point": "注册账号前置：建立 account-{{run_id}}@example.org 账号供重复注册验证",
+        "case_id": "7fca30b6-7c9b-48c2-ba7f-aecb6ce78207"
+      },
+      {
+        "point": "登录成功 200 并返回 data.access_token / data.account_id",
+        "case_id": "43ac796b-e4d8-468e-9c32-9351c87ec311"
+      }
+    ],
+    "drafts": [
+      {
+        "key": "dup_reg_409_message_assert",
+        "action": "update",
+        "target_case_id": "12c3ebf2-3d55-4f08-a0a0-f28c642fe2ac",
+        "insert_after": null,
+        "case": {
+          "id": null,
+          "title": "重复注册",
+          "method": "POST",
+          "path": "/accounts",
+          "path_params": {},
+          "query": {},
+          "headers": {},
+          "body_type": "json",
+          "body": {
+            "email": "account-{{run_id}}@example.org",
+            "password": "DemoPass123"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 409
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "email_taken"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            }
+          ],
+          "notes": "输入与断言前提不变（账号由前序「注册账号」用例创建），仅按 409 响应 schema 补充 error.message 必填字段断言。"
+        },
+        "coverage": "已注册邮箱重复提交注册返回 409，error.code=email_taken 且 409 schema 必填的 error.message 字段存在",
+        "basis": "POST /accounts 409 响应描述 'email_taken: Email is already registered.'；409 响应 schema 为 ErrorResponse，error 为 ErrorDetail 且 required=[code, message]，其中 code/message 均为 string。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "dup_reg_diff_password",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "12c3ebf2-3d55-4f08-a0a0-f28c642fe2ac",
+        "case": {
+          "id": null,
+          "title": "同邮箱不同密码重复注册",
+          "method": "POST",
+          "path": "/accounts",
+          "path_params": {},
+          "query": {},
+          "headers": {},
+          "body_type": "json",
+          "body": {
+            "email": "account-{{run_id}}@example.org",
+            "password": "AnotherPass456",
+            "nickname": "重复昵称"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 409
+            },
+            {
+              "type": "json_eq",
+              "path": "error.code",
+              "expected": "email_taken"
+            },
+            {
+              "type": "json_exists",
+              "path": "error.message"
+            }
+          ],
+          "notes": "复用前序「注册账号」创建的 account-{{run_id}}@example.org，仅更换 password（8~64 合法长度）与 nickname（1~32 合法长度），验证唯一性判定以 email 为准，与密码/nickname 取值无关。不新建账号，无需清理。"
+        },
+        "coverage": "同一 email 使用不同密码、不同 nickname 再次注册仍返回 409 email_taken，错误体包含 error.code 与 error.message",
+        "basis": "POST /accounts 409 描述 'email_taken: Email is already registered.'（以邮箱作为已注册判据，未限定密码）；请求 schema AccountCreate 中 password 为 string minLength=8 maxLength=64、nickname 为 string minLength=1 maxLength=32 或 null，故更换密码仍属合法请求体；409 响应 ErrorDetail required=[code, message]。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "dup_reg_original_login_ok",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "dup_reg_diff_password",
+        "case": {
+          "id": null,
+          "title": "重复注册失败后原账号凭据仍可登录",
+          "method": "POST",
+          "path": "/auth/login",
+          "path_params": {},
+          "query": {},
+          "headers": {},
+          "body_type": "json",
+          "body": {
+            "email": "account-{{run_id}}@example.org",
+            "password": "DemoPass123"
+          },
+          "extract": [],
+          "assertions": [
+            {
+              "type": "status_eq",
+              "expected": 200
+            },
+            {
+              "type": "json_exists",
+              "path": "data.access_token"
+            },
+            {
+              "type": "json_exists",
+              "path": "data.account_id"
+            }
+          ],
+          "notes": "紧接「同邮箱不同密码重复注册」之后执行，使用注册时原始密码登录，确认 409 拒绝的重复注册未覆盖原账号密码。故意不声明 extract，避免覆盖已有 token/account_id 变量。"
+        },
+        "coverage": "重复注册被拒绝后，原账号仍可用原密码成功登录并返回 access_token 与 account_id",
+        "basis": "POST /auth/login 200 响应 schema DataResponse[TokenView]，data required=[access_token, account_id]（均为非空类型 string/integer）；POST /accounts 409 描述 'email_taken: Email is already registered.' 表示重复注册请求被拒绝、不应写入该邮箱账号。",
+        "needs_confirmation": false,
+        "confirmation_note": null,
+        "is_prerequisite": false
+      },
+      {
+        "key": "dup_reg_email_case_variant",
+        "action": "create",
+        "target_case_id": null,
+        "insert_after": "dup_reg_original_login_ok",
+        "case": {
+          "id": null,
+          "title": "重复注册（邮箱大小写变体，行为待确认）",
+          "method": "POST",
+          "path": "/accounts",
+          "path_params": {},
+          "query": {},
+          "headers": {},
+          "body_type": "json",
+          "body": {
+            "email": "Account-{{run_id}}@Example.org",
+            "password": "DemoPass123"
+          },
+          "extract": [],
+          "assertions": [],
+          "notes": "占位用例：与已注册 email 仅大小写不同。OpenAPI 未约定唯一性比对是否大小写不敏感/是否做归一化，故暂不写断言，待确认后再补充（若实现返回 201 则本轮会新建一个账号，需要为其补清理用例）。"
+        },
+        "coverage": "邮箱大小写变体的重复注册行为（待确认，暂不断言）",
+        "basis": "POST /accounts 请求 schema 中 email 为 string、format=email、maxLength=254，未声明大小写归一化；409 描述仅说明 'Email is already registered.'，未界定大小写比对规则，属于文档未说明行为。",
+        "needs_confirmation": true,
+        "confirmation_note": "OpenAPI 未说明 email 唯一性是否大小写不敏感（如 Account-{{run_id}}@Example.org 与 account-{{run_id}}@example.org 是否视为同一账号），也未说明注册时是否对 email 做小写归一化/trim。请确认：若大小写不敏感应返回 409 error.code=email_taken；若区分大小写则返回 201 并新建账号（需补充该账号的清理用例）。确认后再为用例补充断言。",
+        "is_prerequisite": false
+      }
+    ]
+  },
+  "warnings": [
+    "dup_reg_409_message_assert: 输入与「注册账号」重复",
+    "dup_reg_original_login_ok: 输入与「登录并提取 token 和账号 ID」重复"
+  ],
+  "messages": [
+    {
+      "parts": [
+        {
+          "content": "补测重复注册",
+          "timestamp": "2026-12-21T09:06:32.880006Z",
+          "part_kind": "user-prompt"
+        }
+      ],
+      "timestamp": "2026-12-21T09:06:32.880391Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-c1705c436777433cb6f4a723458aaea5，当前模块 account。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297da-412d-75b2-9957-4aee893ed64e",
+      "conversation_id": "01a297da-412d-75b2-9957-4aef2befcab1",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Let me start by listing cases and endpoints.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "tool_name": "list_cases",
+          "args": "{\"module\": \"account\"}",
+          "tool_call_id": "call_00_2pRGcX3bntAHFbthmhZj3993",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        },
+        {
+          "tool_name": "list_endpoints",
+          "args": "{}",
+          "tool_call_id": "call_01_HYgDd8VMDEVSNBq0on3J4938",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 1939,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 1664,
+        "output_tokens": 61,
+        "output_reasoning_tokens": 9,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 1664,
+          "prompt_cache_miss_tokens": 275,
+          "reasoning_tokens": 9
+        },
+        "cost": "0.000165684"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:06:33.272534Z",
+      "request_timestamp": "2026-12-21T09:06:32.883605Z",
+      "duration": "PT0.389503S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:06:32Z"
+      },
+      "provider_response_id": "cd8ffc62-176d-438b-b611-2f9931c2c973",
+      "finish_reason": "tool_call",
+      "run_id": "01a297da-412d-75b2-9957-4aee893ed64e",
+      "conversation_id": "01a297da-412d-75b2-9957-4aef2befcab1",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "list_cases",
+          "content": [
+            {
+              "id": "7fca30b6-7c9b-48c2-ba7f-aecb6ce78207",
+              "title": "注册账号",
+              "method": "POST",
+              "path": "/accounts",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "account-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 201
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.email",
+                  "expected": "account-{{run_id}}@example.org"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.nickname",
+                  "expected": null
+                },
+                {
+                  "type": "json_not_exists",
+                  "path": "data.password"
+                }
+              ],
+              "position": 0,
+              "provides": [],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "12c3ebf2-3d55-4f08-a0a0-f28c642fe2ac",
+              "title": "重复注册",
+              "method": "POST",
+              "path": "/accounts",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "account-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 409
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "email_taken"
+                }
+              ],
+              "position": 1,
+              "provides": [],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "0e97b43a-43c4-4b94-b7ab-8ba0f7d3d8e6",
+              "title": "密码错误",
+              "method": "POST",
+              "path": "/auth/login",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "account-{{run_id}}@example.org",
+                "password": "wrong-password"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "invalid_credentials"
+                }
+              ],
+              "position": 2,
+              "provides": [],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "43ac796b-e4d8-468e-9c32-9351c87ec311",
+              "title": "登录并提取 token 和账号 ID",
+              "method": "POST",
+              "path": "/auth/login",
+              "path_params": {},
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "email": "account-{{run_id}}@example.org",
+                "password": "DemoPass123"
+              },
+              "extract": [
+                {
+                  "var": "token",
+                  "path": "data.access_token",
+                  "required": true
+                },
+                {
+                  "var": "account_id",
+                  "path": "data.account_id",
+                  "required": true
+                }
+              ],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_exists",
+                  "path": "data.access_token"
+                },
+                {
+                  "type": "json_exists",
+                  "path": "data.account_id"
+                }
+              ],
+              "position": 3,
+              "provides": [
+                "token",
+                "account_id"
+              ],
+              "requires": [
+                "run_id"
+              ]
+            },
+            {
+              "id": "7219162a-dc96-4964-a372-291a8016adeb",
+              "title": "修改昵称",
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "json",
+              "body": {
+                "nickname": "小王"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 200
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.nickname",
+                  "expected": "小王"
+                },
+                {
+                  "type": "json_eq",
+                  "path": "data.id",
+                  "expected": "{{account_id}}"
+                }
+              ],
+              "position": 4,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "token"
+              ]
+            },
+            {
+              "id": "2792e9c8-c666-4b10-b371-0c525b8dd9d2",
+              "title": "无 token 修改昵称",
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {},
+              "body_type": "json",
+              "body": {
+                "nickname": "小王"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "missing_token"
+                }
+              ],
+              "position": 5,
+              "provides": [],
+              "requires": [
+                "account_id"
+              ]
+            },
+            {
+              "id": "2115f283-2f37-40c1-89ff-b9ad1ea24d8f",
+              "title": "无效 token 修改昵称",
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer invalid"
+              },
+              "body_type": "json",
+              "body": {
+                "nickname": "小王"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "invalid_token"
+                }
+              ],
+              "position": 6,
+              "provides": [],
+              "requires": [
+                "account_id"
+              ]
+            },
+            {
+              "id": "8f22c264-5fb1-4909-911a-4a8b8e6e5bb0",
+              "title": "删除账号",
+              "method": "DELETE",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "none",
+              "body": null,
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 204
+                }
+              ],
+              "position": 7,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "token"
+              ]
+            },
+            {
+              "id": "2ceea456-f3ad-4f91-88e5-9aa7f553cc7c",
+              "title": "删除后旧 token 失效",
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "path_params": {
+                "id": "{{account_id}}"
+              },
+              "query": {},
+              "headers": {
+                "Authorization": "Bearer {{token}}"
+              },
+              "body_type": "json",
+              "body": {
+                "nickname": "小王"
+              },
+              "extract": [],
+              "assertions": [
+                {
+                  "type": "status_eq",
+                  "expected": 401
+                },
+                {
+                  "type": "json_eq",
+                  "path": "error.code",
+                  "expected": "invalid_token"
+                }
+              ],
+              "position": 8,
+              "provides": [],
+              "requires": [
+                "account_id",
+                "token"
+              ]
+            }
+          ],
+          "tool_call_id": "call_00_2pRGcX3bntAHFbthmhZj3993",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:06:33.284077Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        },
+        {
+          "tool_name": "list_endpoints",
+          "content": [
+            {
+              "method": "POST",
+              "path": "/accounts",
+              "tag": "account",
+              "summary": "Register"
+            },
+            {
+              "method": "DELETE",
+              "path": "/accounts/{id}",
+              "tag": "account",
+              "summary": "Delete Account"
+            },
+            {
+              "method": "PATCH",
+              "path": "/accounts/{id}",
+              "tag": "account",
+              "summary": "Update Account"
+            },
+            {
+              "method": "POST",
+              "path": "/auth/login",
+              "tag": "account",
+              "summary": "Login"
+            },
+            {
+              "method": "GET",
+              "path": "/orders",
+              "tag": "order",
+              "summary": "List Orders"
+            },
+            {
+              "method": "POST",
+              "path": "/orders",
+              "tag": "order",
+              "summary": "Create Order"
+            },
+            {
+              "method": "DELETE",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Delete Order"
+            },
+            {
+              "method": "GET",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Get Order"
+            },
+            {
+              "method": "PATCH",
+              "path": "/orders/{id}",
+              "tag": "order",
+              "summary": "Update Order"
+            }
+          ],
+          "tool_call_id": "call_01_HYgDd8VMDEVSNBq0on3J4938",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:06:33.292013Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-21T09:06:33.292970Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-c1705c436777433cb6f4a723458aaea5，当前模块 account。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297da-412d-75b2-9957-4aee893ed64e",
+      "conversation_id": "01a297da-412d-75b2-9957-4aef2befcab1",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Now get endpoint spec for POST /accounts to check duplicate registration constraints.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"POST\", \"path\": \"/accounts\"}",
+          "tool_call_id": "call_00_QZufx3Uk2bHjLHM87fPZ4808",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 3495,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 1920,
+        "output_tokens": 72,
+        "output_reasoning_tokens": 14,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 1920,
+          "prompt_cache_miss_tokens": 1575,
+          "reasoning_tokens": 14
+        },
+        "cost": "0.00057042"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:06:33.850220Z",
+      "request_timestamp": "2026-12-21T09:06:33.297605Z",
+      "duration": "PT0.553213S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:06:33Z"
+      },
+      "provider_response_id": "68c28081-30cf-43b6-8c12-ad1d749e75bf",
+      "finish_reason": "tool_call",
+      "run_id": "01a297da-412d-75b2-9957-4aee893ed64e",
+      "conversation_id": "01a297da-412d-75b2-9957-4aef2befcab1",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "account"
+            ],
+            "summary": "Register",
+            "operationId": "register_accounts_post",
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "email": {
+                        "type": "string",
+                        "maxLength": 254,
+                        "format": "email",
+                        "title": "Email"
+                      },
+                      "password": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 8,
+                        "title": "Password"
+                      },
+                      "nickname": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 32,
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Nickname"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "email",
+                      "password"
+                    ],
+                    "title": "AccountCreate"
+                  }
+                }
+              },
+              "required": true
+            },
+            "responses": {
+              "201": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "title": "Id"
+                            },
+                            "email": {
+                              "type": "string",
+                              "title": "Email"
+                            },
+                            "nickname": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Nickname"
+                            },
+                            "created_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Created At"
+                            },
+                            "updated_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "title": "Updated At"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "email",
+                            "nickname",
+                            "created_at",
+                            "updated_at"
+                          ],
+                          "title": "AccountView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[AccountView]"
+                    }
+                  }
+                }
+              },
+              "409": {
+                "description": "email_taken: Email is already registered.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_00_QZufx3Uk2bHjLHM87fPZ4808",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:06:33.860898Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-21T09:06:33.861597Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-c1705c436777433cb6f4a723458aaea5，当前模块 account。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297da-412d-75b2-9957-4aee893ed64e",
+      "conversation_id": "01a297da-412d-75b2-9957-4aef2befcab1",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Existing case \"重复注册\" (UUID 12c3ebf2) already covers status 409 and error.code email_taken. The user asks \"补测重复注册\" — supplement duplicate registration coverage.\n\nWhat's missing in existing 重复注册 case:\n- Per 409 schema: error object requires code AND message. Not asserting error.message exists.\n- error.message probably descriptive but doc doesn't specify exact message → just assert exists (json_exists). That's schema-declared (required), so fine to assert exists.\n- Also duplicate registration should not create a new account / should not reveal password etc. Doc doesn't specify. Hmm.\n- Duplicate registration with same email but different password → still 409. Schema: 409 \"email_taken: Email is already registered.\" That's reasonable and deducible from \"Email is already registered\" — email is the uniqueness key regardless of password. Could assert 409 + error.code email_taken. Maybe worth it, basis: 409 description email_taken.\n- Case sensitivity of email? Not documented → confirmation note.\n- Duplicate registration with different case email (Account-{{run_id}}@Example.org) — doc says format email, no normalization documented → needs_confirmation.\n- Also duplicate registration should not invalidate existing account's login (i.e., original credentials still work) — that's behavior inference; could be a case asserting the original password still logs in after 409. Is that documented? Not explicitly. Might mark as confirmation_candidate. Maybe better: assert that duplicate register response has no data (schema only error required; additional properties not disallowed). Hmm, the 409 schema has error required only; asserting json_not_exists data might be over-assertion. Instead assert json_not_exists \"data.password\" not relevant.\n\nBetter focus:\n1. Update existing 重复注册 case (12c3ebf2) to add error.message exists assertion? Instruction: \"输入相同且仅需补充断言时，用 update 返回完整用例\". The existing case has same input, and we want to add assertions of the 409 schema (error.message). Could do update.\n2. Create new case: 用不同密码重复注册同一邮箱 → 409 email_taken (basis 409 description). Inputs differ, so create.\n3. Create new case: 重复注册后原账号仍可登录（业务影响）? Not documented. Hmm, risky → confirmation note instead. Actually we could assert that the duplicate request does not modify the existing account: e.g., after 409, the original nickname unchanged / original login works. Not documented; mark needs_confirmation and no assertion on undocumented behavior — but a case must have assertions. Could make the case assert only documented 409 + then subsequent documented login 200. Hmm, login 200 for existing account is presumably documented in /auth/login. Let me check login spec to see whether 200 is documented for correct credentials. Actually after 409, existing credentials still work — if the duplicate overwrote the password that would be a bug; login spec says 200 for valid credentials so asserting 200 after 409 is a legit regression check with basis in login 200. Good, but the login spec might have specific ordering. Let me check /auth/login spec briefly.\n\nAlso note: validation 422 not needed for this task; focus on 重复注册.\n\nAlso duplicate registration with uppercase email: OpenAPI format email doesn't specify case-insensitivity → needs_confirmation. I could create a case that registers uppercase variant, which would result in either 201 or 409 — can't assert. So write as needs_confirmation case with... we need assertions though. Hmm, cases require assertions? Not strictly required per schema (array can be empty). We could include assertions that are safe: status_eq 201 or 409 — cannot do OR. So maybe skip or include case asserting json_exists error.code for 409 only? Better: skip creating an assertion-ambiguous case; instead put confirmation_note. Alternative: create a case with needs_confirmation and assertions of... risky. Actually the guidance says undocumented behavior goes to confirmation_note, marked needs_confirmation, don't assert on that behavior. So a case could exist covering documented aspects (e.g., 409 documented) while noting the ambiguity. For uppercase email variant, the case's whole purpose is the undocumented behavior. I'd rather note it within the differing-password duplicate case? Hmm.\n\nLet's check login spec to base the \"original credentials still work\" case.\n\nAlso ordering: existing order:\n0 注册账号 (creates account-{{run_id}})\n1 重复注册\n2 密码错误\n3 登录并提取 token\n...\nNew duplicate-registration cases should be inserted after position 1 (insert_after 12c3ebf2) but before position 2, since they only need run_id and the account created in pos 0. Good — they must be after 注册账号 and before deletion.\n\nAlso note: duplicate registration with a different password — if it accidentally succeeded, it would create... no, resource already exists. If it wrongly returned 201, side effect. Fine.\n\nAnother documented thing: 409 error schema requires error.message (string). Add assertion json_exists error.message — updating existing case.\n\nAlso for duplicate case: 409 shouldn't contain data? Not asserted.\n\nLet me check login spec.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "tool_name": "get_endpoint_spec",
+          "args": "{\"method\": \"POST\", \"path\": \"/auth/login\"}",
+          "tool_call_id": "call_00_tkjn0bMWcfVM6CVqyRMk2734",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 4086,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 3456,
+        "output_tokens": 1171,
+        "output_reasoning_tokens": 1112,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 3456,
+          "prompt_cache_miss_tokens": 630,
+          "reasoning_tokens": 1112
+        },
+        "cost": "0.001614936"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:06:39.225091Z",
+      "request_timestamp": "2026-12-21T09:06:33.866252Z",
+      "duration": "PT5.359357S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:06:33Z"
+      },
+      "provider_response_id": "dcd41bc3-c6aa-4199-b88a-86559be69c7b",
+      "finish_reason": "tool_call",
+      "run_id": "01a297da-412d-75b2-9957-4aee893ed64e",
+      "conversation_id": "01a297da-412d-75b2-9957-4aef2befcab1",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "get_endpoint_spec",
+          "content": {
+            "tags": [
+              "account"
+            ],
+            "summary": "Login",
+            "operationId": "login_auth_login_post",
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "email": {
+                        "type": "string",
+                        "maxLength": 254,
+                        "format": "email",
+                        "title": "Email"
+                      },
+                      "password": {
+                        "type": "string",
+                        "title": "Password"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "email",
+                      "password"
+                    ],
+                    "title": "Login"
+                  }
+                }
+              },
+              "required": true
+            },
+            "responses": {
+              "200": {
+                "description": "Successful Response",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "data": {
+                          "properties": {
+                            "access_token": {
+                              "type": "string",
+                              "title": "Access Token"
+                            },
+                            "token_type": {
+                              "type": "string",
+                              "const": "bearer",
+                              "title": "Token Type",
+                              "default": "bearer"
+                            },
+                            "account_id": {
+                              "type": "integer",
+                              "title": "Account Id"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "access_token",
+                            "account_id"
+                          ],
+                          "title": "TokenView"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "DataResponse[TokenView]"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "invalid_credentials: Invalid email or password.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "title": "Code"
+                            },
+                            "message": {
+                              "type": "string",
+                              "title": "Message"
+                            }
+                          },
+                          "type": "object",
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "title": "ErrorDetail"
+                        }
+                      },
+                      "type": "object",
+                      "required": [
+                        "error"
+                      ],
+                      "title": "ErrorResponse"
+                    }
+                  }
+                }
+              },
+              "422": {
+                "description": "Validation Error",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "properties": {
+                        "detail": {
+                          "items": {
+                            "properties": {
+                              "loc": {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "type": "array",
+                                "title": "Location"
+                              },
+                              "msg": {
+                                "type": "string",
+                                "title": "Message"
+                              },
+                              "type": {
+                                "type": "string",
+                                "title": "Error Type"
+                              },
+                              "input": {
+                                "title": "Input"
+                              },
+                              "ctx": {
+                                "type": "object",
+                                "title": "Context"
+                              }
+                            },
+                            "type": "object",
+                            "required": [
+                              "loc",
+                              "msg",
+                              "type"
+                            ],
+                            "title": "ValidationError"
+                          },
+                          "type": "array",
+                          "title": "Detail"
+                        }
+                      },
+                      "type": "object",
+                      "title": "HTTPValidationError"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "tool_call_id": "call_00_tkjn0bMWcfVM6CVqyRMk2734",
+          "tool_kind": null,
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:06:39.234761Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return",
+          "content_file_digests": []
+        }
+      ],
+      "timestamp": "2026-12-21T09:06:39.235502Z",
+      "instructions": "你为 API 回归模块起草可执行用例。先调用 list_cases 阅读已有用例及顺序，\n再调用 get_endpoint_spec 核对相关 operation。覆盖 OpenAPI 声明的约束、响应码与字段，\n每条 basis 引用具体 schema 字段或约束。文档未说明的行为写入 confirmation_note，\n标 needs_confirmation，不对该行为下断言。\n已有覆盖列入 covered 并引用 UUID。输入相同且仅需补充断言时，用 update 返回完整用例，\ntarget_case_id 指向原 UUID，case.id 留空。新增用例用 create，填写简短唯一 key。\n唯一数据使用 {{run_id}}，优先使用已有变量。需要准备数据时起草 is_prerequisite 前置用例。\n按真实执行顺序推演资源副作用、鉴权、依赖和清理。新建资源应放在依赖已有资源数量的断言之后，\n账号清理之前，必要时补清理用例。不要覆盖已有 extract 变量。\ninsert_after 是已有用例 UUID 或本批前面的 key，留空会追加到整个模块末尾。\n使用中文标题、覆盖点和说明。将用户要求的边界与 schema 的最小、最大值及相邻越界值逐项核对。\n\n当前服务 eval-c1705c436777433cb6f4a723458aaea5，当前模块 account。选中用例：无。",
+      "kind": "request",
+      "run_id": "01a297da-412d-75b2-9957-4aee893ed64e",
+      "conversation_id": "01a297da-412d-75b2-9957-4aef2befcab1",
+      "metadata": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "content": "Plan:\n\n1. update existing 重复注册 (12c3ebf2): add assertion error.message exists (schema required). basis: 409 ErrorResponse requires error.code and error.message; description email_taken. Input unchanged. \n\n2. create \"使用不同密码重复注册同一邮箱\" — insert_after 12c3ebf2. body: email account-{{run_id}}@example.org, password \"AnotherPass456\" (8-64 length ok), nickname \"重复昵称\". Assert 409 + error.code email_taken. basis: 409 description \"email_taken: Email is already registered.\" — uniqueness keyed by email only (email field no uniqueness stated but 409 implies). Confirmation note? Whether uniqueness is case-insensitive is undocumented — mention in note about different case variant. Hmm the case uses same case, so no ambiguity. Could add confirmation_note about email 大小写是否归一化 in the confirmation-focused case instead.\n\n3. create \"重复注册后原账号仍可登录\" — after 409 from duplicate register attempt, original password login returns 200 with access_token and account_id. That's verifying the failed duplicate didn't overwrite. Insert after the different-password duplicate case. Assertions: 200, json_eq data.token_type \"bearer\"? token_type has default bearer, const bearer, not required. Could assert json_exists data.access_token, data.account_id. basis: login 200 TokenView requires access_token, account_id; 409 description implies rejected registration. Note that \"登录 200 的响应不需断言 token_type\"? token_type const bearer — safe to assert json_eq data.token_type \"bearer\"? If server omits it (default), the response would still be valid schema. Safer to only assert exists access_token/account_id. Use json_exists.\n\n4. create \"邮箱大小写不同的重复注册（待确认）\" — needs_confirmation true, no assertion on undocumented behavior. Insert after. Assertions: hmm need something. We can assert nothing? Empty assertions list is allowed by schema but execution may just check status 2xx? Safer to include a benign documented assertion? Cannot know status. I think providing the case with needs_confirmation=true and assertions=[] plus clear notes is acceptable; but for executability, maybe better to make the case body and leave assertions empty, and notes explaining both outcomes. Actually could assert `json_exists error.code` only when 409 — would fail if 201. Hmm.\n\nAlternative: drop case 4 and only mention in confirmation_note of case 2 that email 归一化未说明。The instruction \"文档未说明的行为写入 confirmation_note，标 needs_confirmation，不对该行为下断言\" suggests recording it. I'll create the case with needs_confirmation=true and no assertions, notes stating expected outcomes 201 or 409 both acceptable pending confirmation. Hmm, empty assertions might be flagged. I think it's fine and honest.\n\nActually, maybe instead the confirmation should be folded into case 2 (same content) with a confirmation_note about case-sensitivity, avoiding a case with no assertions. But then marking case 2 needs_confirmation would weaken it. I'd rather have a separate case 4 with needs_confirmation.\n\nLet me decide: include case 4 \"重复注册（邮箱大小写变体）——行为待确认\", needs_confirmation=true, confirmation_note explains, assertions: [] but notes describing. Hmm risky but okay. Alternatively give it a weak assertion like status_eq 409 which is exactly the assumption. No—don't assert.\n\nAlso there's another angle: existing 重复注册 uses the same email and password. Password change duplicate case covers.\n\nCoverage points referencing UUID: existing covered point 12c3ebf2. Also covered \"注册账号\" 7fca30b6, \"登录并提取 token 和账号 ID\" 43ac796b as dependencies.\n\nLet's write drafts. All new cases insert_after: \"12c3ebf2-3d55-4f08-a0a0-f28c642fe2ac\" for the first (dup-different-password), then chain: \"dup_diff_password\" key etc.\n\nKeys: dup-reg-supplement-existing? Update key: \"dup_reg_409_schema\". New: \"dup_reg_diff_password\", \"dup_reg_original_login\", \"dup_reg_email_case\".\n\nUpdate case for 12c3ebf2: full case spec with id null, title \"重复注册\", method POST, path /accounts, body same, assertions: status 409, error.code email_taken, json_exists error.message.\n\nInsert_after for update: leave null (it's an update to existing case, position remains).\n\nNow assertions for dup_reg_diff_password: status_eq 409, json_eq error.code email_taken, json_exists error.message. Also ensure no account overwritten? covered by next case.\n\ndup_reg_original_login: POST /auth/login, body {email: account-{{run_id}}@example.org, password: DemoPass123}, assertions status 200, json_exists data.access_token, json_exists data.account_id. extract none (avoid overwriting token/account_id variables). Note: do not extract to avoid overwriting existing variables.\n\ndup_reg_email_case: body email \"Account-{{run_id}}@Example.org\", password DemoPass123. needs_confirmation, assertions []. confirmation_note: OpenAPI 未说明 email 唯一性是否大小写不敏感 / 是否做归一化；可能需要 201（视为新邮箱）或 409 email_taken，需与实现确认后再定断言。Also note if it returns 201, it creates a new account needing cleanup — mention.\n\nHmm, a case that creates an account with no cleanup would break later data? Not really. But note: since it can't be asserted, maybe better set it last in batch, insert after dup_reg_original_login, but before 密码错误 — fine, no impact.\n\nWrite summary.",
+          "id": "reasoning_content",
+          "signature": null,
+          "provider_name": "deepseek",
+          "provider_details": null,
+          "part_kind": "thinking"
+        },
+        {
+          "content": "我已读取 account 模块用例与 `POST /accounts`、`POST /auth/login` 的 OpenAPI operation。模块中已有「重复注册」（UUID `12c3ebf2`）验证 409 + `error.code=email_taken`，但 409 响应 schema 要求 `error.message`，现有用例未覆盖；并且「同邮箱、不同密码」这一重复注册变体，以及「重复注册失败后原账号凭据不受影响」，都尚未覆盖。下面补充：\n\n1. **update** 已有「重复注册」用例：输入不变，仅补 `error.message` 字段断言（409 schema 中 `ErrorDetail.required=[code,message]`）。\n2. **create** 「同邮箱不同密码重复注册」：验证唯一性以 email 为准，与密码无关（依据 409 描述 `email_taken: Email is already registered.`）。\n3. **create** 「重复注册失败后原账号仍可登录」：复用已注册账号的原始凭据登录，验证失败的重复提交没有覆盖原密码（依据 `/auth/login` 200 `TokenView.required=[access_token, account_id]`），不新增 extract 以免覆盖已有 `token`/`account_id`。\n4. **create** 「邮箱大小写变体重复注册（待确认）」：OpenAPI 未说明邮箱唯一性是否大小写不敏感，写入 confirmation_note 并标 needs_confirmation，不下断言。\n\n顺序上全部插在「注册账号」（建号）之后、「重复注册」附近，位于修改/删除/清理之前；新用例只依赖 `run_id` 与前序已建账号，不产生额外待清理资源（大小写变体用例可能新建账号，已在确认说明中提示）。",
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "citations": null,
+          "part_kind": "text"
+        },
+        {
+          "tool_name": "final_result",
+          "args": "{\"summary\": \"针对 account 模块重复注册场景补测：核对 POST /accounts 的 409 schema（ErrorResponse.error 必填 code+message）与 409 描述 email_taken: Email is already registered.，以及 /auth/login 200 TokenView 必填 access_token/account_id。已覆盖点引用现有「重复注册」12c3ebf2。草稿：更新已有重复注册用例补齐 error.message 断言（输入不变）；新增同邮箱不同密码重复注册、重复注册失败后原账号仍可登录两条可执行用例，插入在「重复注册」之后；另新增邮箱大小写变体用例标 needs_confirmation 且不对未声明行为下断言。未覆盖已有 extract 变量（token/account_id），新用例不产生需清理的持久资源（大小写变体若返回 201 建号已在说明中提示）。\", \"covered\": [{\"point\": \"重复注册返回 409 且 error.code=email_taken\", \"case_id\": \"12c3ebf2-3d55-4f08-a0a0-f28c642fe2ac\"}, {\"point\": \"注册账号前置：建立 account-{{run_id}}@example.org 账号供重复注册验证\", \"case_id\": \"7fca30b6-7c9b-48c2-ba7f-aecb6ce78207\"}, {\"point\": \"登录成功 200 并返回 data.access_token / data.account_id\", \"case_id\": \"43ac796b-e4d8-468e-9c32-9351c87ec311\"}], \"drafts\": [{\"key\": \"dup_reg_409_message_assert\", \"action\": \"update\", \"target_case_id\": \"12c3ebf2-3d55-4f08-a0a0-f28c642fe2ac\", \"case\": {\"id\": null, \"title\": \"重复注册\", \"method\": \"POST\", \"path\": \"/accounts\", \"path_params\": {}, \"query\": {}, \"headers\": {}, \"body_type\": \"json\", \"body\": {\"email\": \"account-{{run_id}}@example.org\", \"password\": \"DemoPass123\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 409}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"email_taken\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}], \"notes\": \"输入与断言前提不变（账号由前序「注册账号」用例创建），仅按 409 响应 schema 补充 error.message 必填字段断言。\"}, \"coverage\": \"已注册邮箱重复提交注册返回 409，error.code=email_taken 且 409 schema 必填的 error.message 字段存在\", \"basis\": \"POST /accounts 409 响应描述 'email_taken: Email is already registered.'；409 响应 schema 为 ErrorResponse，error 为 ErrorDetail 且 required=[code, message]，其中 code/message 均为 string。\", \"insert_after\": null}, {\"key\": \"dup_reg_diff_password\", \"action\": \"create\", \"insert_after\": \"12c3ebf2-3d55-4f08-a0a0-f28c642fe2ac\", \"case\": {\"id\": null, \"title\": \"同邮箱不同密码重复注册\", \"method\": \"POST\", \"path\": \"/accounts\", \"path_params\": {}, \"query\": {}, \"headers\": {}, \"body_type\": \"json\", \"body\": {\"email\": \"account-{{run_id}}@example.org\", \"password\": \"AnotherPass456\", \"nickname\": \"重复昵称\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 409}, {\"type\": \"json_eq\", \"path\": \"error.code\", \"expected\": \"email_taken\"}, {\"type\": \"json_exists\", \"path\": \"error.message\"}], \"notes\": \"复用前序「注册账号」创建的 account-{{run_id}}@example.org，仅更换 password（8~64 合法长度）与 nickname（1~32 合法长度），验证唯一性判定以 email 为准，与密码/nickname 取值无关。不新建账号，无需清理。\"}, \"coverage\": \"同一 email 使用不同密码、不同 nickname 再次注册仍返回 409 email_taken，错误体包含 error.code 与 error.message\", \"basis\": \"POST /accounts 409 描述 'email_taken: Email is already registered.'（以邮箱作为已注册判据，未限定密码）；请求 schema AccountCreate 中 password 为 string minLength=8 maxLength=64、nickname 为 string minLength=1 maxLength=32 或 null，故更换密码仍属合法请求体；409 响应 ErrorDetail required=[code, message]。\", \"needs_confirmation\": false, \"confirmation_note\": null}, {\"key\": \"dup_reg_original_login_ok\", \"action\": \"create\", \"insert_after\": \"dup_reg_diff_password\", \"case\": {\"id\": null, \"title\": \"重复注册失败后原账号凭据仍可登录\", \"method\": \"POST\", \"path\": \"/auth/login\", \"path_params\": {}, \"query\": {}, \"headers\": {}, \"body_type\": \"json\", \"body\": {\"email\": \"account-{{run_id}}@example.org\", \"password\": \"DemoPass123\"}, \"extract\": [], \"assertions\": [{\"type\": \"status_eq\", \"expected\": 200}, {\"type\": \"json_exists\", \"path\": \"data.access_token\"}, {\"type\": \"json_exists\", \"path\": \"data.account_id\"}], \"notes\": \"紧接「同邮箱不同密码重复注册」之后执行，使用注册时原始密码登录，确认 409 拒绝的重复注册未覆盖原账号密码。故意不声明 extract，避免覆盖已有 token/account_id 变量。\"}, \"coverage\": \"重复注册被拒绝后，原账号仍可用原密码成功登录并返回 access_token 与 account_id\", \"basis\": \"POST /auth/login 200 响应 schema DataResponse[TokenView]，data required=[access_token, account_id]（均为非空类型 string/integer）；POST /accounts 409 描述 'email_taken: Email is already registered.' 表示重复注册请求被拒绝、不应写入该邮箱账号。\", \"needs_confirmation\": false, \"confirmation_note\": null}, {\"key\": \"dup_reg_email_case_variant\", \"action\": \"create\", \"insert_after\": \"dup_reg_original_login_ok\", \"case\": {\"id\": null, \"title\": \"重复注册（邮箱大小写变体，行为待确认）\", \"method\": \"POST\", \"path\": \"/accounts\", \"path_params\": {}, \"query\": {}, \"headers\": {}, \"body_type\": \"json\", \"body\": {\"email\": \"Account-{{run_id}}@Example.org\", \"password\": \"DemoPass123\"}, \"extract\": [], \"assertions\": [], \"notes\": \"占位用例：与已注册 email 仅大小写不同。OpenAPI 未约定唯一性比对是否大小写不敏感/是否做归一化，故暂不写断言，待确认后再补充（若实现返回 201 则本轮会新建一个账号，需要为其补清理用例）。\"}, \"coverage\": \"邮箱大小写变体的重复注册行为（待确认，暂不断言）\", \"basis\": \"POST /accounts 请求 schema 中 email 为 string、format=email、maxLength=254，未声明大小写归一化；409 描述仅说明 'Email is already registered.'，未界定大小写比对规则，属于文档未说明行为。\", \"needs_confirmation\": true, \"confirmation_note\": \"OpenAPI 未说明 email 唯一性是否大小写不敏感（如 Account-{{run_id}}@Example.org 与 account-{{run_id}}@example.org 是否视为同一账号），也未说明注册时是否对 email 做小写归一化/trim。请确认：若大小写不敏感应返回 409 error.code=email_taken；若区分大小写则返回 201 并新建账号（需补充该账号的清理用例）。确认后再为用例补充断言。\"}]}",
+          "tool_call_id": "call_00_Ri0CD4CLgH7uNdvUuMLZ7689",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "id": null,
+          "provider_name": null,
+          "provider_details": null,
+          "part_kind": "tool-call"
+        }
+      ],
+      "usage": {
+        "input_tokens": 5695,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+        "cache_read_tokens": 5248,
+        "output_tokens": 3481,
+        "output_reasoning_tokens": 1252,
+        "input_audio_tokens": 0,
+        "cache_audio_read_tokens": 0,
+        "output_audio_tokens": 0,
+        "audio_seconds": 0.0,
+        "details": {
+          "prompt_cache_hit_tokens": 5248,
+          "prompt_cache_miss_tokens": 447,
+          "reasoning_tokens": 1252
+        },
+        "cost": "0.004342788"
+      },
+      "model_name": "deepseek-flash",
+      "model_id": "deepseek:deepseek-flash",
+      "timestamp": "2026-12-21T09:06:51.093952Z",
+      "request_timestamp": "2026-12-21T09:06:39.240309Z",
+      "duration": "PT11.854296S",
+      "kind": "response",
+      "provider_name": "deepseek",
+      "provider_url": "https://api.deepseek.com",
+      "pricing_provider": null,
+      "canonical_system": null,
+      "provider_details": {
+        "finish_reason": "tool_calls",
+        "timestamp": "2026-12-21T09:06:39Z"
+      },
+      "provider_response_id": "6eb735f3-6147-435c-95a0-e47754e41630",
+      "finish_reason": "tool_call",
+      "run_id": "01a297da-412d-75b2-9957-4aee893ed64e",
+      "conversation_id": "01a297da-412d-75b2-9957-4aef2befcab1",
+      "metadata": null,
+      "workspace_ref": null,
+      "history_digest": null,
+      "failed_attempts": null,
+      "state": "complete"
+    },
+    {
+      "parts": [
+        {
+          "tool_name": "final_result",
+          "content": "Final result processed.",
+          "tool_call_id": "call_00_Ri0CD4CLgH7uNdvUuMLZ7689",
+          "tool_kind": "output",
+          "ui_visibility": null,
+          "metadata": null,
+          "timestamp": "2026-12-21T09:06:51.107267Z",
+          "outcome": "success",
+          "retry": null,
+          "answered_by": null,
+          "part_kind": "tool-return"
+        }
+      ],
+      "timestamp": "2026-12-21T09:06:51.107388Z",
+      "instructions": null,
+      "kind": "request",
+      "run_id": "01a297da-412d-75b2-9957-4aee893ed64e",
+      "conversation_id": "01a297da-412d-75b2-9957-4aef2befcab1",
+      "metadata": null,
+      "state": "complete"
+    }
+  ],
+  "usage": {
+    "input_tokens": 15215,
+    "cache_write_tokens": 0,
+    "cache_write_1h_tokens": 0,
+    "cache_read_tokens": 12288,
+    "output_tokens": 4785,
+    "output_reasoning_tokens": 2387,
+    "input_audio_tokens": 0,
+    "cache_audio_read_tokens": 0,
+    "output_audio_tokens": 0,
+    "audio_seconds": 0.0,
+    "details": {
+      "prompt_cache_hit_tokens": 12288,
+      "prompt_cache_miss_tokens": 2927,
+      "reasoning_tokens": 2387
+    },
+    "cost": "0.006693828",
+    "requests": 4,
+    "tool_calls": 4
+  }
+}
