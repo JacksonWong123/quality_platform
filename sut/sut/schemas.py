@@ -157,8 +157,10 @@ class OrderPatch(PatchBody):
     @classmethod
     def update_status(cls, value, handler):
         if bug_active("status_unvalidated"):
-            if type(value) is int and value == 2:
-                return OrderStatus.cancelled
+            if type(value) is int:
+                # MySQL ENUM ordinals start at 1. Let the DB reject invalid members.
+                members = tuple(OrderStatus)
+                return members[value - 1] if 1 <= value <= len(members) else "invalid-ordinal"
             if isinstance(value, str):
                 return value
         return handler(value)

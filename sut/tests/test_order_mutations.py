@@ -17,8 +17,13 @@ PATCH_ROWS = [
     ("update_qty_unchecked", {"quantity": -1}, 200),
     ("update_qty_unchecked", {"quantity": 0}, 200),
     ("status_unvalidated", {"status": 2}, 200),
-    ("status_unvalidated", {"status": 1}, 422),
-    ("status_unvalidated", {"status": 3}, 422),
+    ("status_unvalidated", {"status": 1}, 200),
+    ("status_unvalidated", {"status": 3}, 500),
+    ("status_unvalidated", {"status": 0}, 500),
+    ("status_unvalidated", {"status": -1}, 500),
+    ("status_unvalidated", {"status": 2**64}, 500),
+    ("status_unvalidated", {"status": True}, 422),
+    ("status_unvalidated", {"status": False}, 422),
     ("status_unvalidated", {"status": "deleted"}, 500),
     ("status_unvalidated", {"status": "shipped"}, 500),
     ("status_unvalidated", {"status": "paid"}, 500),
@@ -41,6 +46,11 @@ async def test_validation_isolation(client, app, account_with_token, name, body,
         else:
             response = await client.patch(order, json=body, headers=headers)
         assert response.status_code == (mutated if enabled == name else 422), enabled
+        if enabled == "status_unvalidated" and response.status_code == 200:
+            expected = {1: "created", 2: "cancelled"}[body["status"]]
+            assert response.json()["data"]["status"] == expected
+            saved = await client.get(order, headers=headers)
+            assert saved.json()["data"]["status"] == expected
 
 
 def test_quantity_constraints_outside_request():

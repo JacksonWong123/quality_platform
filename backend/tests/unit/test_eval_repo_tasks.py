@@ -24,6 +24,8 @@ def test_equivalent_and_non_triggering_inputs():
     assert matches_value(status["status-deleted"], {"status": "shipped"})
     for value in ("created", "CANCELLED", " "):
         assert not matches_value(status["status-deleted"], {"status": value})
-    for value in (1, 3):
+    for value in (1, 2, 3, 0, -1, 2**64):
+        assert matches_value(status["status-2"], {"status": value})
+    for value in (True, False, "2", 2.0):
         assert not matches_value(status["status-2"], {"status": value})
     assert not matches_value(tasks["account-email"]["no-at"], {"email": " "})
