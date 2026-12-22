@@ -32,9 +32,13 @@ def read_labels(path, run_id):
 
 
 def save_label(path, run_id, group, key, value):
+    save_labels(path, run_id, group, {key: value})
+
+
+def save_labels(path, run_id, group, values):
     yaml = yaml_format()
     all_labels = (yaml.load(path.read_text()) or {}) if path.exists() else {}
-    all_labels.setdefault(run_id, {}).setdefault(group, {})[key] = value
+    all_labels.setdefault(run_id, {}).setdefault(group, {}).update(values)
     with NamedTemporaryFile(mode="w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
         try:
             yaml.dump(all_labels, tmp)

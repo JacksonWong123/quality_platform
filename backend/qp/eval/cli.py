@@ -144,3 +144,21 @@ def rescore_command(directory: Path, out: Annotated[Path, typer.Option()], tasks
     definitions, _ = invoke(checked, tasks)
     invoke(asyncio.run, rescore(directory, out, definitions))
     typer.echo(str(out / "report.md"))
+
+
+labels_app = typer.Typer(no_args_is_help=True)
+app.add_typer(labels_app, name="labels")
+
+
+@labels_app.command("export")
+def labels_export(directory: Path, out: Annotated[Path, typer.Option()]):
+    from qp.eval.labels import export_labels
+
+    typer.echo(f"导出 {invoke(export_labels, directory, out)} 条待确认归因")
+
+
+@labels_app.command("import")
+def labels_import(directory: Path, file: Path):
+    from qp.eval.labels import import_labels
+
+    typer.echo(f"导入 {invoke(import_labels, directory, file)} 条已确认归因")
