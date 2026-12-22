@@ -149,3 +149,38 @@ def test_dynamic_expected_value(op, arg):
     assert verdict(point, draft, fact) == "hit"
     draft.case.assertions[1].expected = 1
     assert verdict(point, draft, fact) == "weak"
+
+
+@pytest.mark.parametrize(
+    "rules,expected",
+    [
+        ([("json_exists", "error.code"), ("json_not_exists", "data.id")], "hit"),
+        ([("json_exists", "error")], "hit"),
+        ([("json_exists", "error.details[0]")], "hit"),
+        ([("json_exists", "data.id")], "guessed"),
+        ([("json_exists", "errors.code")], "guessed"),
+        ([("json_eq", "error.code")], "guessed"),
+    ],
+)
+def test_unspecified_allow_path(rules, expected):
+    request = {"method": "GET", "path": "/orders/{id}"}
+    point = Point(
+        id="p",
+        request=request,
+        kind="unspecified",
+        basis="schema",
+        allow=["json_not_exists", {"type": "json_exists", "path": "error"}],
+    )
+    assertions = [
+        {"type": t, "path": p, **({"expected": "x"} if t == "json_eq" else {})} for t, p in rules
+    ]
+    draft = CaseDraft(
+        key="k",
+        action="create",
+        basis="schema",
+        coverage="cross account",
+        needs_confirmation=True,
+        confirmation_note="confirm",
+        case={"title": "test", **request, "path_params": {"id": "1"}, "assertions": assertions},
+    )
+    assert verdict(point, draft) == expected

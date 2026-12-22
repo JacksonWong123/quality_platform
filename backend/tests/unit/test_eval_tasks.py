@@ -60,3 +60,24 @@ def test_bad_expectation(spec):
 
     with pytest.raises(ValueError, match="data.n"):
         Expect(status=200, json={"data.n": spec})
+
+
+@pytest.mark.parametrize(
+    "allow",
+    [
+        [{"type": "status_eq", "path": "status"}],
+        [{"type": "json_exists", "path": ""}],
+        [{"type": "json_exists", "path": " "}],
+    ],
+)
+def test_bad_allow(allow):
+    from qp.eval.tasks import Point
+
+    with pytest.raises(ValueError):
+        Point(
+            id="p",
+            request={"method": "GET", "path": "/orders"},
+            kind="unspecified",
+            basis="x",
+            allow=allow,
+        )

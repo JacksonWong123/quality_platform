@@ -147,20 +147,36 @@ class Expect(Model):
         return paths
 
 
+class AllowRule(Model):
+    type: RuleType
+    path: str = Field(pattern=r"\S")
+
+    def permits(self, rule):
+        path = getattr(rule, "path", None)
+        return (
+            rule.type == self.type
+            and isinstance(path, str)
+            and (path == self.path or path.startswith((f"{self.path}.", f"{self.path}[")))
+        )
+
+
 class Point(Scenario):
     kind: Kind
     basis: str = Field(min_length=1)
     expect: Expect | None = None
-    allow: list[RuleType] = Field(default_factory=list)
+    allow: list[RuleType | AllowRule] = Field(default_factory=list)
     action: Literal["create", "update"] | None = None
 
     @model_validator(mode="after")
     def check_expect(self):
         if (self.kind == "unspecified") != (self.expect is None):
             raise ValueError("unspecified points omit expect; other points require it")
-        if "status_eq" in self.allow:
+        if any(getattr(a, "type", a) == "status_eq" for a in self.allow):
             raise ValueError("unspecified points cannot allow a status assertion")
         return self
+
+    def allows(self, rule):
+        return any(a == rule.type if isinstance(a, str) else a.permits(rule) for a in self.allow)
 
 
 class EvalTask(Model):

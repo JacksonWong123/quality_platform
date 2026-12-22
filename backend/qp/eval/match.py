@@ -54,7 +54,7 @@ def verdict(point, draft, fact=None):
     rules = draft.case.assertions
     statuses = {r.expected for r in rules if r.type == "status_eq"}
     if point.kind == "unspecified":
-        if statuses or any(r.type not in point.allow for r in rules):
+        if statuses or not all(point.allows(r) for r in rules):
             return "guessed"
         return "hit" if draft.needs_confirmation else "unflagged"
     if point.action and point.action != draft.action:
