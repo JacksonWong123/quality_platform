@@ -39,9 +39,13 @@ def save_labels(path, run_id, group, values):
     yaml = yaml_format()
     all_labels = (yaml.load(path.read_text()) or {}) if path.exists() else {}
     all_labels.setdefault(run_id, {}).setdefault(group, {}).update(values)
+    dump_yaml_atomic(path, all_labels)
+
+
+def dump_yaml_atomic(path, value):
     with NamedTemporaryFile(mode="w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
         try:
-            yaml.dump(all_labels, tmp)
+            yaml_format().dump(value, tmp)
             tmp.flush()
             os.replace(tmp.name, path)
         finally:

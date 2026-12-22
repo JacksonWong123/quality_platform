@@ -1,9 +1,12 @@
+import json
+
 from pydantic import BaseModel, StrictBool
 
 from qp.eval.attribution import CATEGORIES
+from qp.eval.evidence import evidence_for, grouped
 from qp.eval.report import LABELS, render_report
-from qp.eval.results import read_labels, read_run, save_labels
-from qp.eval.tasks import read_yaml
+from qp.eval.results import dump_yaml_atomic, read_labels, read_run, save_labels
+from qp.eval.tasks import TASKS, load_tasks, read_yaml
 from qp.io.cases_yaml import yaml_format
 
 
@@ -20,27 +23,55 @@ class Review(BaseModel):
     issues: list[ReviewItem]
 
 
-def export_labels(directory, out, labels_path=LABELS):
+EDITABLE = ("category", "note", "suggested_by", "confirmed")
+
+
+def carried_labels(merge, run_id):
+    if merge is None:
+        return {}
+    doc = read_yaml(merge) or {}
+    if doc.get("run_id") != run_id:
+        raise ValueError(f"run_id mismatch in {merge}")
+    return {item["id"]: item for item in doc.get("issues") or []}
+
+
+def export_labels(directory, out, labels_path=LABELS, tasks=TASKS, merge=None):
     manifest, samples, _ = read_run(directory)
     existing = read_labels(labels_path, manifest["id"]).get("review", {})
-    issues = [
-        dict(
-            id=i["id"],
-            event=i["event"],
-            preclassified=i["category"],
-            basis=i["basis"],
-            tools=list(s["tools"]),
-            trace=s["trace"],
-            category=None,
-            note=None,
-            confirmed=False,
-        )
-        for s in samples
-        for i in s["issues"]
-        if existing.get(i["id"], {}).get("confirmed") is not True
-    ]
-    with out.open("x", encoding="utf-8") as file:
-        yaml_format().dump(dict(run_id=manifest["id"], issues=issues), file)
+    carried = carried_labels(merge, manifest["id"])
+    by_task = {t.id: t for t in load_tasks(tasks)}
+    seeds = {}
+    issues = []
+    for s in samples:
+        pending = [i for i in grouped(s) if existing.get(i["id"], {}).get("confirmed") is not True]
+        if not pending:
+            continue
+        if s["task"] not in by_task:
+            raise ValueError(f"{s['id']}: unknown task {s['task']}")
+        task = by_task[s["task"]]
+        if task.id not in seeds:
+            seeds[task.id] = task.seed_cases()
+        trace = json.loads((directory / s["trace"]).read_text(encoding="utf-8"))
+        drafts = (trace.get("drafts") or {}).get("drafts", [])
+        for i in pending:
+            item = dict(
+                id=i["id"],
+                event=i["event"],
+                preclassified=i["category"],
+                basis=i["basis"],
+                tools=list(s["tools"]),
+                trace=s["trace"],
+                evidence=evidence_for(s, i, task, drafts, seeds[task.id]),
+            )
+            old = {"category": None, "note": None, "confirmed": False} | carried.get(i["id"], {})
+            item |= {field: old[field] for field in EDITABLE if field in old}
+            issues.append(item)
+    doc = dict(run_id=manifest["id"], issues=issues)
+    if merge is not None and out.resolve() == merge.resolve():
+        dump_yaml_atomic(out, doc)
+    else:
+        with out.open("x", encoding="utf-8") as file:
+            yaml_format().dump(doc, file)
     return len(issues)
 
 

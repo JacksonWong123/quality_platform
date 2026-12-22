@@ -151,10 +151,16 @@ app.add_typer(labels_app, name="labels")
 
 
 @labels_app.command("export")
-def labels_export(directory: Path, out: Annotated[Path, typer.Option()]):
+def labels_export(
+    directory: Path,
+    out: Annotated[Path, typer.Option()],
+    merge: Annotated[Path | None, typer.Option(help="沿用这份 review.yaml 里的类别和备注")] = None,
+    tasks: Path = TASKS,
+):
     from qp.eval.labels import export_labels
 
-    typer.echo(f"导出 {invoke(export_labels, directory, out)} 条待确认归因")
+    count = invoke(export_labels, directory, out, tasks=tasks, merge=merge)
+    typer.echo(f"导出 {count} 条待确认归因")
 
 
 @labels_app.command("import")
