@@ -24,6 +24,9 @@ class Fact:
 
     created_body: dict | None = None
     owned_total: int | None = None
+    # State of the addressed resource before this request: exists, deleted or missing.
+    resource_state: str | None = None
+    order_status: str | None = None
 
     @classmethod
     def literal(cls, case):
@@ -36,6 +39,8 @@ class History:
         self.deleted = set()
         self.accounts = set()
         self.orders = {}
+        self.removed_orders = set()
+        self.order_status = {}
         self.creations = {}
         self.emails = {}
         self.previous = []
@@ -46,21 +51,25 @@ class History:
         headers = {k.lower(): v for k, v in request["headers"].items()}
         auth_header = headers.get("authorization")
         scheme, _, credential = (auth_header or "").partition(" ")
-        account = self.tokens.get(credential) if scheme.lower() == "bearer" else None
-        auth = "none" if not auth_header else "invalid"
-        if account is not None:
-            auth = "deleted" if account in self.deleted else "valid"
+        credential = credential.strip()
+        account = None
+        if not auth_header:
+            auth = "none"
+        elif scheme.lower() != "bearer" or not credential:
+            auth = "malformed"
+        else:
+            account = self.tokens.get(credential)
+            auth = "invalid"
+            if account is not None:
+                auth = "deleted" if account in self.deleted else "valid"
         resource = urlsplit(request["url"]).path.rsplit("/", 1)[-1] if "{id}" in case.path else None
-        owner_id = None
-        if case.path == "/accounts/{id}" and resource in self.accounts:
-            owner_id = resource
-        elif case.path == "/orders/{id}":
-            owner_id = self.orders.get(resource)
-        owner = (
-            None
-            if account is None or owner_id is None
-            else ("self" if owner_id == account else "other")
-        )
+        lifecycle, owner_id, status = self.resource(case.path, resource)
+        owner = None
+        if account is not None and lifecycle is not None:
+            if lifecycle != "exists":
+                owner = "nobody"
+            elif owner_id is not None:
+                owner = "self" if owner_id == account else "other"
         body = request.get("body")
         email = body.get("email") if isinstance(body, dict) else None
         state = "absent" if isinstance(body, dict) else None
@@ -90,6 +99,8 @@ class History:
             if account is not None
             else None,
             response_status=response["status"],
+            resource_state=lifecycle,
+            order_status=status,
         )
         self.previous.append(fact)
         payload = response.get("body")
@@ -115,11 +126,30 @@ class History:
                 self.emails[email.lower()] = (email, str(data["id"]))
             elif op == ("POST", "/orders", 201) and {"id", "account_id"} <= data.keys():
                 self.orders[str(data["id"])] = str(data["account_id"])
+                self.order_status[str(data["id"])] = data.get("status")
+            elif op == ("PATCH", "/orders/{id}", 200) and resource in self.orders:
+                self.order_status[resource] = data.get("status", self.order_status.get(resource))
         if op == ("DELETE", "/accounts/{id}", 204):
             self.deleted.add(resource)
         elif op == ("DELETE", "/orders/{id}", 204):
             self.orders.pop(resource, None)
+            self.order_status.pop(resource, None)
+            self.removed_orders.add(resource)
         return fact
+
+    def resource(self, path, resource):
+        """Return the state, owner and order status of a resource as known from earlier requests."""
+        if path == "/orders/{id}":
+            if resource in self.orders:
+                return "exists", self.orders[resource], self.order_status.get(resource)
+            return ("deleted" if resource in self.removed_orders else "missing"), None, None
+        if path == "/accounts/{id}":
+            if resource in self.deleted:
+                return "deleted", None, None
+            if resource in self.accounts:
+                return "exists", resource, None
+            return "missing", None, None
+        return None, None, None
 
 
 def execution_facts(results):
