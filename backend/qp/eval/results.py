@@ -43,6 +43,9 @@ SCORING_CODE = (
 )
 
 
+SCORING_INPUTS = ("backend", "sut", "evals/tasks", "evals/seeds", "evals/bugs.yaml")
+
+
 def scorer_fingerprint():
     digest = hashlib.sha256()
     for name in SCORING_CODE:
@@ -51,9 +54,10 @@ def scorer_fingerprint():
 
 
 def dirty_worktree():
-    """Whether tracked sources differ from HEAD, so the recorded commit cannot reproduce a run."""
+    """Whether the inputs of scoring differ from HEAD, so the recorded commit cannot reproduce
+    a run. Baselines and labels are outputs and do not count."""
     status = subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=no", "--", "backend", "evals"],
+        ["git", "status", "--porcelain", "--untracked-files=no", "--", *SCORING_INPUTS],
         cwd=Path(__file__).resolve().parents[3],
         capture_output=True,
         text=True,

@@ -16,3 +16,21 @@ def test_scoring_code_matches_the_pinned_fingerprint():
         f"scoring code changed (SCORER_VERSION={SCORER_VERSION}): bump the version if scores "
         f"can change, then set PINNED = {scorer_fingerprint()!r}"
     )
+
+
+def test_dirty_worktree_ignores_outputs(tmp_path, monkeypatch):
+    import subprocess
+
+    from qp.eval import results
+
+    calls = []
+
+    def run(args, **_):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="")
+
+    monkeypatch.setattr(results.subprocess, "run", run)
+    assert results.dirty_worktree() is False
+    paths = calls[0][calls[0].index("--") + 1 :]
+    assert "evals/tasks" in paths and "evals/bugs.yaml" in paths
+    assert not any(p in ("evals", "evals/baselines", "evals/labels.yaml") for p in paths)
