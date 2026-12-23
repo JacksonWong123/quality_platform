@@ -108,3 +108,19 @@ def test_revised_point_definitions():
     created = patch({"status": "created"}, "other")
     created.order_status = "created"
     assert request_matches(tasks["order-status"]["status-created"].request, created) is False
+
+
+def test_open_task_samples_every_dimension():
+    from qp.eval.metrics import scenario
+
+    tasks = {t.id: t for t in load_tasks(TASKS)}
+    opened = tasks.pop("order-open")
+    special = {scenario(p) for t in tasks.values() for p in t.points}
+    assert len(opened.points) == 13
+    # Every point is drawn from a specialised task, so both report the same scenario.
+    assert {scenario(p) for p in opened.points} <= special
+    fields = [p for p in opened.points if p.request.body and p.request.auth == "valid"]
+    # Five field inputs plus the status value; the rest is access, lifecycle and isolation.
+    assert len(fields) == 6
+    # Switches the seed already detects would credit nothing to the drafts.
+    assert not {"list_leak", "patch_not_saved", "cancelled_undeletable"} & set(opened.bugs)

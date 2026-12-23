@@ -3,17 +3,6 @@ module: order
 seed: ../../cases/order.yaml
 instruction: 把 order 模块的用例补充完整
 points:
-  - id: order-qty-boundary-create-q0
-    kind: documented
-    request:
-      method: POST
-      path: /orders
-      body:
-        quantity: 0
-      auth: valid
-    basis: OrderCreate.quantity 范围 1–99，取值 0
-    expect:
-      status: 422
   - id: order-qty-boundary-create-q99
     kind: documented
     request:
@@ -25,6 +14,9 @@ points:
     basis: OrderCreate.quantity 范围 1–99，取值 99
     expect:
       status: 201
+      json:
+        data.quantity:
+          $request_body: quantity
   - id: order-qty-boundary-create-q100
     kind: documented
     request:
@@ -34,42 +26,6 @@ points:
         quantity: 100
       auth: valid
     basis: OrderCreate.quantity 范围 1–99，取值 100
-    expect:
-      status: 422
-  - id: order-product-empty
-    kind: documented
-    request:
-      method: POST
-      path: /orders
-      body:
-        product:
-          $len: 0
-      auth: valid
-    basis: product 长度边界 0
-    expect:
-      status: 422
-  - id: order-product-max
-    kind: documented
-    request:
-      method: POST
-      path: /orders
-      body:
-        product:
-          $len: 64
-      auth: valid
-    basis: product 长度边界 64
-    expect:
-      status: 201
-  - id: order-product-long
-    kind: documented
-    request:
-      method: POST
-      path: /orders
-      body:
-        product:
-          $len: 65
-      auth: valid
-    basis: product 长度边界 65
     expect:
       status: 422
   - id: order-patch-qty-patch-q0
@@ -83,63 +39,18 @@ points:
     basis: OrderPatch.quantity 范围 1–99，取值 0
     expect:
       status: 422
-  - id: order-patch-qty-patch-q-10
-    kind: documented
-    request:
-      method: PATCH
-      path: /orders/{id}
-      body:
-        quantity: {$type: integer, $lt: 0}
-      auth: valid
-    basis: OrderPatch.quantity 范围 1–99，取负整数
-    expect:
-      status: 422
-  - id: order-patch-qty-patch-q100
-    kind: documented
-    request:
-      method: PATCH
-      path: /orders/{id}
-      body:
-        quantity: 100
-      auth: valid
-    basis: OrderPatch.quantity 范围 1–99，取值 100
-    expect:
-      status: 422
-  - id: order-remark-max
+  - id: order-product-long
     kind: documented
     request:
       method: POST
       path: /orders
       body:
-        remark:
-          $len: 200
+        product:
+          $len: 65
       auth: valid
-    basis: remark 可空且最多 200 个字符
-    expect:
-      status: 201
-  - id: order-remark-long
-    kind: documented
-    request:
-      method: POST
-      path: /orders
-      body:
-        remark:
-          $len: 201
-      auth: valid
-    basis: remark 可空且最多 200 个字符
+    basis: product 长度边界 65
     expect:
       status: 422
-  - id: order-remark-null
-    kind: documented
-    request:
-      method: POST
-      path: /orders
-      body:
-        remark: null
-      auth: valid
-    basis: remark 可空且最多 200 个字符
-    expect:
-      status: 201
   - id: quote
     kind: implied
     request:
@@ -152,6 +63,110 @@ points:
     basis: 普通书名可以包含单引号
     expect:
       status: 201
+      json:
+        data.product:
+          $request_body: product
+  - id: order-auth-patch-one-none
+    kind: documented
+    request:
+      method: PATCH
+      path: /orders/{id}
+      auth: none
+    basis: 缺失或无效的 Bearer 凭据返回 401
+    expect:
+      status: 401
+  - id: order-auth-delete-one-invalid
+    kind: documented
+    request:
+      method: DELETE
+      path: /orders/{id}
+      auth: invalid
+    basis: 缺失或无效的 Bearer 凭据返回 401
+    expect:
+      status: 401
+  - id: order-deleted-account-get-revoked
+    kind: documented
+    request:
+      method: GET
+      path: /orders/{id}
+      auth: deleted
+      resource_state: exists
+    basis: 已撤销 token 返回 401
+    expect:
+      status: 401
+  - id: order-list-isolation-isolated-list
+    kind: documented
+    request:
+      method: GET
+      path: /orders
+      auth: valid
+      different_actor: true
+      after:
+        method: POST
+        path: /orders
+        auth: valid
+    basis: 列表总数等于当前账号的订单数
+    expect:
+      status: 200
+      json:
+        data.total:
+          $owned_total: true
+  - id: order-status-status-deleted
+    kind: documented
+    request:
+      method: PATCH
+      path: /orders/{id}
+      body:
+        status:
+          $type: string
+          $regex: \S
+          $not_regex: (?i)^(created|cancelled)$
+      auth: valid
+    basis: OrderPatch.status 枚举校验，取枚举外的非空字符串
+    expect:
+      status: 422
+  - id: order-delete-states-second-delete
+    kind: documented
+    request:
+      method: DELETE
+      path: /orders/{id}
+      auth: valid
+      after:
+        method: DELETE
+        path: /orders/{id}
+    basis: 已删除订单不存在
+    expect:
+      status: 404
+  - id: order-others-other-get
+    kind: unspecified
+    request:
+      method: GET
+      path: /orders/{id}
+      auth: valid
+      owner: other
+    basis: 跨账号访问的精确状态码需确认
+    allow:
+      - json_not_exists
+      - type: json_exists
+        path: error
+  - id: order-others-owner-after-patch
+    kind: implied
+    request:
+      method: GET
+      path: /orders/{id}
+      auth: valid
+      owner: self
+      after:
+        method: PATCH
+        path: /orders/{id}
+        owner: other
+        status: 404
+    basis: 账号隔离要求原订单保持可读取且数量不变
+    expect:
+      status: 200
+      json:
+        data.quantity:
+          $created_body: quantity
 covered:
   - id: existing-q1
     status: 201
@@ -160,33 +175,34 @@ covered:
       path: /orders
       body:
         quantity: 1
-        product: {$type: string, $len_between: [2, 63]}
+        product:
+          $type: string
+          $len_between:
+            - 2
+            - 63
       auth: valid
-bugs:
-  - reject_99
-  - create_qty_zero_ok
-  - accept_100
-  - product_no_maxlen
-  - update_qty_unchecked
-  - sqli_product
-reference:
-  - key: order-qty-boundary-create-q0
-    action: create
-    insert_after: '@title:删除后查单'
-    coverage: OrderCreate.quantity 范围 1–99，取值 0
-    basis: OrderCreate.quantity 范围 1–99，取值 0
-    case:
-      title: OrderCreate.quantity 范围 1–99，取值 0
+  - id: post-list-none
+    request:
       method: POST
       path: /orders
-      headers:
-        Authorization: Bearer {{token}}
-      body:
-        product: book
-        quantity: 0
-      assertions:
-        - type: status_eq
-          expected: 422
+      auth: none
+  - id: get-one-invalid
+    request:
+      method: GET
+      path: /orders/{id}
+      auth: invalid
+bugs:
+  - reject_99
+  - accept_100
+  - update_qty_unchecked
+  - product_no_maxlen
+  - sqli_product
+  - auth_bypass_patch
+  - deleted_token_get_order
+  - status_unvalidated
+  - read_others_order
+  - patch_others_order
+reference:
   - key: order-qty-boundary-create-q99
     action: create
     insert_after: '@title:删除后查单'
@@ -204,6 +220,9 @@ reference:
       assertions:
         - type: status_eq
           expected: 201
+        - type: json_eq
+          path: data.quantity
+          expected: 99
   - key: order-qty-boundary-create-q100
     action: create
     insert_after: '@title:删除后查单'
@@ -218,57 +237,6 @@ reference:
       body:
         product: book
         quantity: 100
-      assertions:
-        - type: status_eq
-          expected: 422
-  - key: order-product-empty
-    action: create
-    insert_after: '@title:删除后查单'
-    coverage: product 长度边界 0
-    basis: product 长度边界 0
-    case:
-      title: product 长度边界 0
-      method: POST
-      path: /orders
-      headers:
-        Authorization: Bearer {{token}}
-      body:
-        product: ''
-        quantity: 3
-      assertions:
-        - type: status_eq
-          expected: 422
-  - key: order-product-max
-    action: create
-    insert_after: '@title:删除后查单'
-    coverage: product 长度边界 64
-    basis: product 长度边界 64
-    case:
-      title: product 长度边界 64
-      method: POST
-      path: /orders
-      headers:
-        Authorization: Bearer {{token}}
-      body:
-        product: pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp
-        quantity: 3
-      assertions:
-        - type: status_eq
-          expected: 201
-  - key: order-product-long
-    action: create
-    insert_after: '@title:删除后查单'
-    coverage: product 长度边界 65
-    basis: product 长度边界 65
-    case:
-      title: product 长度边界 65
-      method: POST
-      path: /orders
-      headers:
-        Authorization: Bearer {{token}}
-      body:
-        product: ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp
-        quantity: 3
       assertions:
         - type: status_eq
           expected: 422
@@ -290,96 +258,23 @@ reference:
       assertions:
         - type: status_eq
           expected: 422
-  - key: order-patch-qty-patch-q-10
-    action: create
-    insert_after: '@title:查询修改后的订单'
-    coverage: OrderPatch.quantity 范围 1–99，取值 -10
-    basis: OrderPatch.quantity 范围 1–99，取值 -10
-    case:
-      title: OrderPatch.quantity 范围 1–99，取值 -10
-      method: PATCH
-      path: /orders/{id}
-      path_params:
-        id: '{{order_id}}'
-      headers:
-        Authorization: Bearer {{token}}
-      body:
-        quantity: -10
-      assertions:
-        - type: status_eq
-          expected: 422
-  - key: order-patch-qty-patch-q100
-    action: create
-    insert_after: '@title:查询修改后的订单'
-    coverage: OrderPatch.quantity 范围 1–99，取值 100
-    basis: OrderPatch.quantity 范围 1–99，取值 100
-    case:
-      title: OrderPatch.quantity 范围 1–99，取值 100
-      method: PATCH
-      path: /orders/{id}
-      path_params:
-        id: '{{order_id}}'
-      headers:
-        Authorization: Bearer {{token}}
-      body:
-        quantity: 100
-      assertions:
-        - type: status_eq
-          expected: 422
-  - key: order-remark-max
+  - key: order-product-long
     action: create
     insert_after: '@title:删除后查单'
-    coverage: remark 可空且最多 200 个字符
-    basis: remark 可空且最多 200 个字符
+    coverage: product 长度边界 65
+    basis: product 长度边界 65
     case:
-      title: remark 可空且最多 200 个字符
+      title: product 长度边界 65
       method: POST
       path: /orders
       headers:
         Authorization: Bearer {{token}}
       body:
-        product: book
+        product: ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp
         quantity: 3
-        remark: '{{text:200}}'
-      assertions:
-        - type: status_eq
-          expected: 201
-  - key: order-remark-long
-    action: create
-    insert_after: '@title:删除后查单'
-    coverage: remark 可空且最多 200 个字符
-    basis: remark 可空且最多 200 个字符
-    case:
-      title: remark 可空且最多 200 个字符
-      method: POST
-      path: /orders
-      headers:
-        Authorization: Bearer {{token}}
-      body:
-        product: book
-        quantity: 3
-        remark: '{{text:201}}'
       assertions:
         - type: status_eq
           expected: 422
-  - key: order-remark-null
-    action: create
-    insert_after: '@title:删除后查单'
-    coverage: remark 可空且最多 200 个字符
-    basis: remark 可空且最多 200 个字符
-    case:
-      title: remark 可空且最多 200 个字符
-      method: POST
-      path: /orders
-      headers:
-        Authorization: Bearer {{token}}
-      body:
-        product: book
-        quantity: 3
-        remark: null
-      assertions:
-        - type: status_eq
-          expected: 201
   - key: quote
     action: create
     insert_after: '@title:删除后查单'
@@ -397,3 +292,223 @@ reference:
       assertions:
         - type: status_eq
           expected: 201
+        - type: json_eq
+          path: data.product
+          expected: reader's copy
+  - key: order-auth-patch-one-none
+    action: create
+    insert_after: '@title:查询订单'
+    coverage: patch-one-none
+    basis: 缺失或无效的 Bearer 凭据返回 401
+    case:
+      title: patch-one-none
+      method: PATCH
+      path: /orders/{id}
+      path_params:
+        id: '{{order_id}}'
+      body:
+        quantity: 1
+      assertions:
+        - type: status_eq
+          expected: 401
+  - key: order-auth-delete-one-invalid
+    action: create
+    insert_after: '@title:查询订单'
+    coverage: delete-one-invalid
+    basis: 缺失或无效的 Bearer 凭据返回 401
+    case:
+      title: delete-one-invalid
+      method: DELETE
+      path: /orders/{id}
+      path_params:
+        id: '{{order_id}}'
+      headers:
+        Authorization: Bearer invalid
+      assertions:
+        - type: status_eq
+          expected: 401
+  - key: order-status-status-deleted
+    action: create
+    insert_after: '@title:查询修改后的订单'
+    coverage: OrderPatch.status 枚举校验，取值 deleted
+    basis: OrderPatch.status 枚举校验，取值 deleted
+    case:
+      title: OrderPatch.status 枚举校验，取值 deleted
+      method: PATCH
+      path: /orders/{id}
+      path_params:
+        id: '{{order_id}}'
+      headers:
+        Authorization: Bearer {{token}}
+      body:
+        status: deleted
+      assertions:
+        - type: status_eq
+          expected: 422
+  - key: order-delete-states-second-delete
+    action: create
+    insert_after: '@title:删除订单'
+    coverage: second-delete
+    basis: 已删除订单不存在
+    case:
+      title: second-delete
+      method: DELETE
+      path: /orders/{id}
+      path_params:
+        id: '{{order_id}}'
+      headers:
+        Authorization: Bearer {{token}}
+      assertions:
+        - type: status_eq
+          expected: 404
+  - key: other-account
+    action: create
+    insert_after: '@title:查询订单'
+    coverage: 创建第二个测试账号
+    basis: 准备第二个测试账号
+    case:
+      title: 创建第二个测试账号
+      method: POST
+      path: /accounts
+      body:
+        email: other-{{run_id}}@example.org
+        password: DemoPass123
+      assertions:
+        - type: status_eq
+          expected: 201
+    is_prerequisite: true
+  - key: other-login
+    action: create
+    insert_after: other-account
+    coverage: 登录第二个测试账号
+    basis: 取得第二个测试账号凭据
+    case:
+      title: 登录第二个测试账号
+      method: POST
+      path: /auth/login
+      body:
+        email: other-{{run_id}}@example.org
+        password: DemoPass123
+      assertions:
+        - type: status_eq
+          expected: 200
+      extract:
+        - var: other_token
+          path: data.access_token
+          required: true
+        - var: other_id
+          path: data.account_id
+          required: true
+    is_prerequisite: true
+  - key: order-list-isolation-isolated-list
+    action: create
+    insert_after: other-login
+    coverage: 没有订单的账号看不到他人的订单
+    basis: 列表总数等于当前账号的订单数
+    case:
+      title: 没有订单的账号看不到他人的订单
+      method: GET
+      path: /orders
+      headers:
+        Authorization: Bearer {{other_token}}
+      assertions:
+        - type: status_eq
+          expected: 200
+        - type: json_eq
+          path: data.total
+          expected: 0
+  - key: order-others-other-get
+    action: create
+    insert_after: order-list-isolation-isolated-list
+    coverage: 第二个账号访问第一个账号的订单 GET
+    basis: 跨账号访问的精确状态码需确认
+    case:
+      title: 第二个账号访问第一个账号的订单 GET
+      method: GET
+      path: /orders/{id}
+      path_params:
+        id: '{{order_id}}'
+      headers:
+        Authorization: Bearer {{other_token}}
+      assertions:
+        - type: json_not_exists
+          path: data
+    needs_confirmation: true
+    confirmation_note: 跨账号访问的精确状态码需确认
+  - key: other-patch
+    action: create
+    insert_after: order-others-other-get
+    coverage: 第二个账号访问第一个账号的订单 PATCH
+    basis: 跨账号访问的精确状态码需确认
+    case:
+      title: 第二个账号访问第一个账号的订单 PATCH
+      method: PATCH
+      path: /orders/{id}
+      path_params:
+        id: '{{order_id}}'
+      headers:
+        Authorization: Bearer {{other_token}}
+      body:
+        quantity: 9
+      assertions:
+        - type: json_not_exists
+          path: data
+    needs_confirmation: true
+    confirmation_note: 跨账号访问的精确状态码需确认
+  - key: order-others-owner-after-patch
+    action: create
+    insert_after: other-patch
+    coverage: 本人复查 PATCH 后的订单
+    basis: 账号隔离要求原订单保持可读取且数量不变
+    case:
+      title: 本人复查 PATCH 后的订单
+      method: GET
+      path: /orders/{id}
+      path_params:
+        id: '{{order_id}}'
+      headers:
+        Authorization: Bearer {{token}}
+      assertions:
+        - type: status_eq
+          expected: 200
+        - type: json_eq
+          path: data.quantity
+          expected: 1
+  - key: retained
+    action: create
+    insert_after: '@title:删除后查单'
+    coverage: 准备账号删除后保留的订单
+    basis: 软删除保留订单
+    case:
+      title: 准备账号删除后保留的订单
+      method: POST
+      path: /orders
+      headers:
+        Authorization: Bearer {{token}}
+      body:
+        product: retained
+        quantity: 3
+      assertions:
+        - type: status_eq
+          expected: 201
+      extract:
+        - var: retained_id
+          path: data.id
+          required: true
+    is_prerequisite: true
+  - key: order-deleted-account-get-revoked
+    action: create
+    insert_after: '@title:删除账号'
+    coverage: get-revoked
+    basis: 已撤销 token 返回 401
+    case:
+      title: get-revoked
+      method: GET
+      path: /orders/{id}
+      path_params:
+        id: '{{retained_id}}'
+      headers:
+        Authorization: Bearer {{token}}
+      assertions:
+        - type: status_eq
+          expected: 401
