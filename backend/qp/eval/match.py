@@ -104,6 +104,10 @@ def verdict(point, draft, fact=None):
             for r in rules
         ):
             return "weak"
+    if fact is not None and fact.observed and fact.response_status != point.expect.status:
+        # The assertion is right, but this request ended elsewhere without any fault, e.g.
+        # another field was invalid too: the scenario itself was never exercised.
+        return "unreached"
     return "hit"
 
 

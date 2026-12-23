@@ -47,6 +47,8 @@ def test_violations():
     assert violations({**entry, "expect": "hit"}, row) == []
     assert violations({**entry, "expect": "no_match"}, row) == ["d/a: hit"]
     assert violations({**entry, "expect": "not_duplicate"}, row) == ["d/-: duplicate"]
+    assert violations({**entry, "expect": "not_hit"}, row) == ["d/a: hit"]
+    assert violations({"draft": "e", "point": "a", "expect": "not_hit"}, row) == []
 
 
 def test_extract_appends_confirmed_misjudgements_once(tmp_path):

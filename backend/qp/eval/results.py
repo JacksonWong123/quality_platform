@@ -32,7 +32,7 @@ def read_run(directory):
 SCHEMA_VERSION = 2
 # Bump when a change to the scoring code can change any score; tests pin the code's
 # fingerprint so that every change to it forces that decision.
-SCORER_VERSION = 4
+SCORER_VERSION = 5
 PACKAGE = Path(__file__).resolve().parents[1]
 REPO = PACKAGE.parents[1]
 # Modules that decide scores, and the orchestration that turns recorded executions into

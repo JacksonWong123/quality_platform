@@ -45,6 +45,7 @@ def sample(**changes):
         ("undrafted", "documented", ["get_endpoint_spec(GET /orders)"], None, "框架或工具问题"),
         ("insufficient", "implied", [], "hedged", "过度保守"),
         ("insufficient", "documented", [], "weak", "没用好上下文"),
+        ("insufficient", "documented", [], "unreached", "用例写错"),
         ("unflagged", "unspecified", [], None, "没用好上下文"),
         ("wrong", "documented", [], None, "编造预期"),
         ("unknown", "documented", [], None, "评测规则误判"),
@@ -99,6 +100,12 @@ def test_point_outcome_is_the_best_across_drafts():
         "d": {"outcome": "undrafted", "detail": None},
     }
     assert point_outcomes(task, matches, {"a"}, set())["c"]["detail"] == "weak"
+    # Closest to a hit: the assertion was right and only the request was wrong.
+    unreached = [*matches, {"draft": "w", "point": "c", "result": "unreached"}]
+    assert point_outcomes(task, unreached, {"a"}, {"x"})["c"] == {
+        "outcome": "insufficient",
+        "detail": "unreached",
+    }
     unknown = [{"draft": "s", "point": "d", "result": "unknown"}]
     assert point_outcomes(task, unknown, set(), set())["d"]["outcome"] == "unknown"
     skipped = [{"draft": "s", "point": "d", "result": "unexecuted"}]

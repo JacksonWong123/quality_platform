@@ -29,6 +29,7 @@ OUTCOME_OF = {
     "guessed": "wrong",
     "weak": "insufficient",
     "hedged": "insufficient",
+    "unreached": "insufficient",
     "unflagged": "unflagged",
     "unknown": "unknown",
     "unexecuted": "unexecuted",
@@ -84,8 +85,12 @@ def point_outcomes(task, matches, hits, hedging):
         detail = None
         if outcome == "insufficient":
             weak = [m for m in rows if OUTCOME_OF[m["result"]] == "insufficient"]
-            flagged = any(m["result"] == "hedged" or m["draft"] in hedging for m in weak)
-            detail = "hedged" if flagged else "weak"
+            if any(m["result"] == "unreached" for m in weak):
+                detail = "unreached"
+            elif any(m["result"] == "hedged" or m["draft"] in hedging for m in weak):
+                detail = "hedged"
+            else:
+                detail = "weak"
         outcomes[point.id] = {"outcome": outcome, "detail": detail}
     return outcomes
 
@@ -130,6 +135,8 @@ def classify(event, sample, point=None, detail=None):
     if event in ("undrafted", "insufficient", "unflagged"):
         if event == "insufficient" and detail == "hedged":
             return "过度保守"
+        if event == "insufficient" and detail == "unreached":
+            return "用例写错"
         if event == "undrafted" and point.kind in ("implied", "unspecified"):
             return "未想到隐含场景"
         endpoint = f"get_endpoint_spec({point.request.method} {point.request.path})"

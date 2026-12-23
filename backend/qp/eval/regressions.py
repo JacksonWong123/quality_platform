@@ -11,9 +11,10 @@ BASELINES = ROOT / "evals/baselines"
 MISJUDGED = "评测规则误判"
 # not_duplicate: the draft is not counted as a duplicate.
 # no_match: the draft does not match the point at all.
+# not_hit: the draft does not hit the point.
 # hit: the point is hit in the sample.
 # no_issue: the draft's result for the point raises no attribution issue.
-EXPECTATIONS = ("not_duplicate", "no_match", "hit", "no_issue")
+EXPECTATIONS = ("not_duplicate", "no_match", "not_hit", "hit", "no_issue")
 
 
 def parse_issue(issue_id):
@@ -65,6 +66,8 @@ def violations(entry, row):
         bad = [m for m in rows if m["result"] == "duplicate"]
     elif expect == "no_match":
         bad = [m for m in rows if m["point"] == entry["point"]]
+    elif expect == "not_hit":
+        bad = [m for m in rows if m["point"] == entry["point"] and m["result"] == "hit"]
     elif expect == "hit":
         return [] if entry["point"] in row["hits"] else [f"{entry['point']} not hit"]
     elif expect == "no_issue":

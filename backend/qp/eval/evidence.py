@@ -16,7 +16,7 @@ OUTCOME_TEXT = {
     "unexecuted": "未执行",
     "undrafted": "未起草",
 }
-DETAIL_TEXT = {"hedged": "只标了待确认", "weak": "缺少断言"}
+DETAIL_TEXT = {"hedged": "只标了待确认", "weak": "缺少断言", "unreached": "请求没有达到该场景"}
 
 
 def compact(value):

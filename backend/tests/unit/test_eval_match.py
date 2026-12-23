@@ -391,3 +391,38 @@ def test_unexecuted_drafts_contribute_no_hits():
     assert assess(task, [draft], [], facts, executed={"d"})[1] == {"p"}
     rows, hits = assess(task, [draft], [], facts, executed=set())
     assert hits == set() and rows[0]["result"] == "unexecuted"
+
+
+@pytest.mark.parametrize(
+    "kind,asserted,actual,observed,expected",
+    [
+        ("documented", 201, 201, True, "hit"),
+        # The assertion is right, but another invalid field got the request rejected first.
+        ("documented", 201, 422, True, "unreached"),
+        ("implied", 201, 409, True, "unreached"),
+        ("documented", 200, 422, True, "wrong_expectation"),
+        # Without an execution there is nothing to check the status against.
+        ("documented", 201, None, False, "hit"),
+        ("unspecified", None, 422, True, "hit"),
+    ],
+)
+def test_a_hit_needs_the_request_to_reach_the_scenario(kind, asserted, actual, observed, expected):
+    request = {"method": "POST", "path": "/orders"}
+    point = Point(
+        id="p",
+        request=request,
+        kind=kind,
+        basis="b",
+        expect=None if kind == "unspecified" else {"status": 201},
+    )
+    rules = [{"type": "status_eq", "expected": asserted}] if asserted else []
+    draft = drafted(
+        "d",
+        {**request, "assertions": rules},
+        action="create",
+        needs_confirmation=not asserted,
+        confirmation_note=None if asserted else "confirm",
+    )
+    ran = fact("POST", "/orders", status=actual)
+    ran.observed = observed
+    assert verdict(point, draft, ran) == expected
