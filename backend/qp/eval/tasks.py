@@ -8,7 +8,7 @@ from uuid import uuid4
 from pydantic import Field, JsonValue, PrivateAttr, field_validator, model_validator
 from ruamel.yaml import YAML
 
-from qp.agent.drafts import DraftSet, validate_drafts
+from qp.agent.drafts import DraftSet, long_literal_errors, validate_drafts
 from qp.engine.models import Model
 from qp.io.cases_yaml import parse_document
 
@@ -29,7 +29,11 @@ RuleType = Literal["status_eq", "json_exists", "json_not_exists", "json_eq"]
 
 
 def read_yaml(path):
-    return YAML(typ="safe").load(path.read_text(encoding="utf-8"))
+    return parse_yaml(path.read_bytes())
+
+
+def parse_yaml(data):
+    return YAML(typ="safe").load(data.decode("utf-8"))
 
 
 def validate_pattern(node):
@@ -44,6 +48,16 @@ def validate_pattern(node):
             except re.error as exc:
                 raise ValueError(f"{op}: {exc}") from exc
         elif op in {"$len", "$len_gt"} and type(arg) is int and arg >= 0:
+            continue
+        elif (
+            op == "$len_between"
+            and isinstance(arg, list)
+            and len(arg) == 2
+            and all(type(n) is int and n >= 0 for n in arg)
+            and arg[0] <= arg[1]
+        ):
+            continue
+        elif op == "$integral" and isinstance(arg, bool):
             continue
         elif op in {"$gt", "$lt"} and type(arg) in (float, int):
             continue
@@ -79,6 +93,12 @@ def matches_value(pattern, value):
                 return False
             if len(value) != arg if key == "$len" else len(value) <= arg:
                 return False
+        elif key == "$len_between":
+            if not isinstance(value, (str, list, dict)) or not arg[0] <= len(value) <= arg[1]:
+                return False
+        elif key == "$integral":
+            if type(value) not in (int, float) or (type(value) is int or value.is_integer()) != arg:
+                return False
         elif key in ("$gt", "$lt"):
             if type(value) not in (int, float) or (value <= arg if key == "$gt" else value >= arg):
                 return False
@@ -98,11 +118,16 @@ class RequestPattern(Model):
     path: str
     body: dict[str, JsonValue] = Field(default_factory=dict)
     query: dict[str, JsonValue] = Field(default_factory=dict)
-    auth: Literal["none", "invalid", "valid", "deleted"] | None = None
+    auth: Literal["none", "malformed", "invalid", "valid", "deleted"] | None = None
     owner: Literal["self", "other"] | None = None
     email_state: Literal["new", "duplicate", "case_variant", "deleted"] | None = None
+    # State of the addressed resource before the request.
+    resource_state: Literal["exists", "deleted", "missing"] | None = None
+    order_status: Literal["created", "cancelled"] | None = None
     different_actor: bool = False
     after: "RequestPattern | None" = None
+    # Only inside `after`: the predecessor's response status (default: any 2xx).
+    status: int | None = Field(default=None, ge=100, le=599)
 
     @field_validator("body", "query")
     @classmethod
@@ -115,9 +140,18 @@ class Scenario(Model):
     id: str = Field(pattern=r"^[a-z0-9-]+$")
     request: RequestPattern
 
+    @field_validator("request")
+    @classmethod
+    def status_only_in_after(cls, request):
+        if request.status is not None:
+            raise ValueError("request.status is only allowed inside after")
+        return request
+
 
 class Covered(Scenario):
     status: int | None = Field(default=None, ge=100, le=599)
+    # A covered request with a body must have exactly these keys, plus any optional ones.
+    optional: list[str] = Field(default_factory=list)
 
 
 class Expect(Model):
@@ -181,6 +215,8 @@ class Point(Scenario):
 
 class EvalTask(Model):
     _source_bytes: bytes = PrivateAttr(default=b"")
+    # The seed as first read: every repeat and the recorded hash use this one snapshot.
+    _seed_bytes: bytes | None = PrivateAttr(default=None)
     id: str = Field(pattern=r"^[a-z0-9-]{1,60}$")
     module: Literal["order", "account"]
     seed: Path
@@ -197,8 +233,14 @@ class EvalTask(Model):
             raise ValueError("duplicate point id")
         return self
 
+    @property
+    def seed_bytes(self):
+        if self._seed_bytes is None:
+            self._seed_bytes = self.seed.read_bytes()
+        return self._seed_bytes
+
     def seed_cases(self):
-        doc = parse_document(read_yaml(self.seed))
+        doc = parse_document(parse_yaml(self.seed_bytes))
         if doc.module != self.module:
             raise ValueError(f"{self.id}: seed module mismatch")
         return [case.model_copy(update={"id": uuid4()}) for case in doc.cases]
@@ -222,9 +264,11 @@ def load_tasks(directory):
     tasks = []
     for path in sorted(Path(directory).glob("*.yaml")):
         try:
-            task = EvalTask.model_validate(read_yaml(path))
-            task._source_bytes = path.read_bytes()
+            source = path.read_bytes()
+            task = EvalTask.model_validate(parse_yaml(source))
+            task._source_bytes = source
             task.seed = (path.parent / task.seed).resolve()
+            task.seed_bytes  # noqa: B018 - read now, with the task file
             tasks.append(task)
         except Exception as exc:
             raise ValueError(f"{path}: {exc}") from exc
@@ -255,6 +299,8 @@ def check_tasks(tasks, bugs, fixture=FIXTURE):
         seed = task.seed_cases()
         drafts = task.reference_set(seed)
         errors, warnings = validate_drafts(drafts, seed, ops)
+        # References must pass the generator's own output check.
+        errors += long_literal_errors(drafts)
         if errors or any("缺少上游变量" in w for w in warnings):
             raise ValueError(f"{task.id}: {errors + warnings}")
         facts = reference_facts(seed, drafts.drafts)

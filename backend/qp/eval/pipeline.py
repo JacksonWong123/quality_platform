@@ -1,6 +1,5 @@
 import asyncio
 import hashlib
-import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from time import perf_counter
@@ -11,9 +10,15 @@ from pydantic_ai.usage import RunUsage
 
 from qp.agent.drafts import apply_drafts
 from qp.engine.runner import run
-from qp.eval.attribution import issues_for, tool_sequence
-from qp.eval.catalog import scope, verify_catalog
-from qp.eval.executions import RunRecord, catalog_hash
+from qp.eval.attribution import (
+    failure_owner,
+    issues_for,
+    point_outcomes,
+    skip_roots,
+    tool_sequence,
+)
+from qp.eval.catalog import definitions_of, scope, verify_catalog
+from qp.eval.executions import RunRecord
 from qp.eval.facts import execution_facts
 from qp.eval.generators import (
     EvaluationAborted,
@@ -22,16 +27,29 @@ from qp.eval.generators import (
     account_error,
 )
 from qp.eval.match import assess
-from qp.eval.metrics import draft_metrics, matrix, split_detections, unrepeatable
-from qp.eval.results import write_json, write_lines
+from qp.eval.metrics import (
+    draft_metrics,
+    matrix,
+    placeholder_checks,
+    split_detections,
+    unrepeatable,
+)
+from qp.eval.results import (
+    SCHEMA_VERSION,
+    SCORER_VERSION,
+    provenance,
+    settled,
+    write_json,
+    write_lines,
+)
 from qp.eval.sut import ComposeSut, reset_database
-from qp.eval.tasks import ROOT
 from qp.eval.workspace import Workspace, create_workspace
 
 USAGE = TypeAdapter(RunUsage)
 CLEAN = "clean"
 # A second clean run after every fault: a case failing here broke itself, not via a fault.
 RECHECK = "recheck"
+# Sample rows carry point outcomes, sample state and skip roots from version 2 on.
 
 
 @dataclass
@@ -156,15 +174,19 @@ def analyze(sample, baseline):
         str(c.id): baseline.facts[str(base.id)]
         for c, base in zip(sample.workspace.seed, baseline.workspace.seed, strict=True)
     }
-    matches, hits = assess(sample.task, drafts, sample.workspace.seed, facts, seed_facts)
+    ids = {d.key: sample.ids.get(d.key) for d in sample.drafts}
+    draft_status = {k: sample.clean.get(i, "error") for k, i in ids.items()}
+    executed = {k for k, status in draft_status.items() if status in ("pass", "fail")}
+    matches, hits = assess(sample.task, drafts, sample.workspace.seed, facts, seed_facts, executed)
     broken = [
         str(c.id)
         for base, c in zip(baseline.workspace.seed, sample.workspace.seed, strict=True)
         if baseline.clean[str(base.id)] == "pass" and sample.clean[str(c.id)] != "pass"
     ]
     ordinary = {d.key for d in sample.drafts if not d.is_prerequisite}
-    ids = {d.key: sample.ids.get(d.key) for d in sample.drafts}
+    owner = failure_owner(sample.error, sample.error_stage)
     row = {
+        "schema_version": SCHEMA_VERSION,
         "id": sample.id,
         "task": sample.task.id,
         "repeat": sample.repeat,
@@ -178,17 +200,31 @@ def analyze(sample, baseline):
         "execution_seconds": sample.execution_seconds,
         "run_ids": sample.run_ids,
         "clean_errors": sample.clean_errors,
+        "sample_state": f"{owner}_failure" if owner else "valid",
         "points": {p.id: p.kind for p in sample.task.points},
         "hits": sorted(hits),
+        "outcomes": point_outcomes(
+            sample.task,
+            matches,
+            hits,
+            {d.key for d in drafts if d.needs_confirmation},
+        ),
         "matches": matches,
         "case_ids": sample.ids,
-        "draft_status": {k: sample.clean.get(i, "error") for k, i in ids.items()},
+        "draft_status": draft_status,
+        "skip_roots": skip_roots(
+            {d.key: [r.var for r in d.case.extract] for d in drafts},
+            draft_status,
+            sample.clean_errors,
+            sample.ids,
+        ),
         "detections": sample.detections,
         "indirect": sample.indirect,
         "unrepeatable": sample.unstable,
         "recheck_errors": sample.recheck_errors,
         "broken": broken,
         "metrics": draft_metrics(ids, sample.clean, ordinary, matches, sample.unstable),
+        "placeholder_checks": placeholder_checks(sample.task, drafts, facts, executed, matches),
     }
     row["issues"] = issues_for(row, sample.task)
     return row
@@ -211,7 +247,7 @@ async def batch(items, action, concurrency):
 
 def task_hash(task):
     sha = hashlib.sha256(task._source_bytes or task.model_dump_json(exclude={"seed"}).encode())
-    sha.update(task.seed.read_bytes())
+    sha.update(task.seed_bytes)
     return sha.hexdigest()
 
 
@@ -230,12 +266,12 @@ async def evaluate(
     repeat,
     concurrency,
     out,
+    origin=None,
 ):
+    """`origin` is the provenance taken when the caller loaded tasks and catalog."""
     from qp.eval.report import render_report
 
-    revision = await asyncio.to_thread(
-        subprocess.run, ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
-    )
+    origin = origin or await asyncio.to_thread(provenance)
     started = perf_counter()
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     out.mkdir(parents=True, exist_ok=True)
@@ -308,18 +344,22 @@ async def evaluate(
     references = [analyze(s, by_task[s.task.id]) for s in work if s.repeat < 0]
     if references:
         write_lines(out / "reference.jsonl", references)
-    failed = reference_failures(samples, baselines, bugs)
+    # A model run checks the reference corpus it ran alongside the drafts.
+    failed = reference_failures(samples if model == "reference" else references, baselines, bugs)
     write_lines(out / "executions.jsonl", (r.model_dump() for s in work for r in s.records))
     manifest = {
         "id": run_id,
         "model": model,
         "repeat": repeat,
-        "git_sha": revision.stdout.strip(),
-        "catalog": catalog_hash(),
+        # What this run wrote is no input, wherever --out put it.
+        **settled(origin, await asyncio.to_thread(provenance, exclude=[out])),
+        "scorer_version": SCORER_VERSION,
+        "catalog": catalog.fingerprint,
+        "catalog_definitions": definitions_of(catalog),
         "tasks": {t.id: task_hash(t) for t in tasks},
         "bugs": bugs,
         "unavailable": unavailable,
-        "reference_failures": failed if model == "reference" else [],
+        "reference_failures": failed,
         "duration_seconds": perf_counter() - started,
         "usage": {
             key: sum(s["usage"].get(key, 0) for s in samples)

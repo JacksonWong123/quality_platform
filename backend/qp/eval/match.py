@@ -11,19 +11,11 @@ def request_matches(pattern, fact):
     if pattern.query and not matches_value(pattern.query, fact.query):
         return False
     unknown = False
-    for name in ("auth", "owner", "email_state"):
+    for name in ("auth", "owner", "email_state", "resource_state", "order_status"):
         expected = getattr(pattern, name)
         actual = getattr(fact, name)
         if expected is not None:
             if actual is None:
-                if name == "owner" and any(
-                    earlier.method == "DELETE"
-                    and earlier.path == fact.path
-                    and earlier.resource == fact.resource
-                    and earlier.response_status == 204
-                    for earlier in fact.prior
-                ):
-                    return False
                 unknown = True
             elif expected != actual:
                 return False
@@ -31,7 +23,7 @@ def request_matches(pattern, fact):
         if not fact.observed:
             unknown = True
         else:
-            prior = [request_matches(pattern.after, other) for other in predecessors(pattern, fact)]
+            prior = [request_matches(pattern.after, other) for other in candidates(pattern, fact)]
             if True not in prior:
                 if None not in prior:
                     return False
@@ -50,8 +42,32 @@ def predecessors(pattern, fact):
         yield other
 
 
+def candidates(pattern, fact):
+    """Earlier requests that `after` may refer to, nearest first.
+
+    They share the predecessor's path (and resource) and answered with `after.status`,
+    or any 2xx by default: a rejected write did not change anything.
+    """
+    after = pattern.after
+    for other in predecessors(pattern, fact):
+        status = other.response_status
+        if other.path != after.path or status is None:
+            continue
+        if status != after.status if after.status is not None else not 200 <= status < 300:
+            continue
+        yield other
+
+
+def anchor(pattern, fact):
+    """The nearest earlier request that matches `after`."""
+    return next(
+        (o for o in candidates(pattern, fact) if request_matches(pattern.after, o) is True), None
+    )
+
+
 def verdict(point, draft, fact=None):
-    rules = draft.case.assertions
+    # Compare what was sent with what was asserted after the same rendering.
+    rules = draft.case.assertions if fact is None or fact.assertions is None else fact.assertions
     statuses = {r.expected for r in rules if r.type == "status_eq"}
     if point.kind == "unspecified":
         if statuses or not all(point.allows(r) for r in rules):
@@ -79,16 +95,7 @@ def verdict(point, draft, fact=None):
         elif isinstance(value, dict) and "$after_body" in value:
             if fact is None or point.request.after is None:
                 return "unknown"
-            previous = next(
-                (
-                    f
-                    for f in predecessors(point.request, fact)
-                    if request_matches(point.request.after, f) is True
-                    and f.response_status is not None
-                    and 200 <= f.response_status < 300
-                ),
-                None,
-            )
+            previous = anchor(point.request, fact)
             if previous is None or not isinstance(previous.body, dict):
                 return "weak"
             value = previous.body.get(value["$after_body"])
@@ -100,6 +107,14 @@ def verdict(point, draft, fact=None):
     return "hit"
 
 
+def closed(covered, fact):
+    """A covered request that lists body fields matches only bodies with no other fields."""
+    allowed = covered.request.body
+    if not allowed:
+        return True
+    return isinstance(fact.body, dict) and set(fact.body) <= {*allowed, *covered.optional}
+
+
 def write_history(fact):
     family = fact.path.split("/")[1]
     return [
@@ -109,7 +124,9 @@ def write_history(fact):
     ]
 
 
-def assess(task, drafts, seed, facts, seed_facts=None):
+def assess(task, drafts, seed, facts, seed_facts=None, executed=None):
+    """Match drafts with task points. `executed`, when given, names the drafts that ran:
+    a draft that was skipped or errored covers nothing, whatever its literal request says."""
     matches = []
     hits = set()
     for draft in drafts:
@@ -122,25 +139,33 @@ def assess(task, drafts, seed, facts, seed_facts=None):
                 continue
             matched_point |= matched is True
             result = verdict(point, draft, fact) if matched else "unknown"
+            if executed is not None and draft.key not in executed:
+                result = "unexecuted"
             rows.append(
                 {"draft": draft.key, "point": point.id, "result": result, "basis": point.basis}
             )
             if result == "hit":
                 hits.add(point.id)
         statuses = {r.expected for r in draft.case.assertions if r.type == "status_eq"}
+        target = next((c for c in seed if c.id == draft.target_case_id), None)
+        # Prerequisites and updates that keep the target's input only add setup or assertions.
+        exempt = draft.is_prerequisite or (
+            draft.action == "update" and target is not None and same_input(target, draft.case)
+        )
         covered = None
-        if not matched_point:
+        if not matched_point and not exempt:
             covered = next(
                 (
                     p
                     for p in task.covered
                     if (p.status is None or not statuses or statuses == {p.status})
+                    and closed(p, fact)
                     and request_matches(p.request, fact) is True
                 ),
                 None,
             )
         duplicate = False
-        for case in seed:
+        for case in [] if exempt else seed:
             if case.id == draft.target_case_id or not same_input(case, draft.case):
                 continue
             old = (facts if seed_facts is None else seed_facts).get(str(case.id))

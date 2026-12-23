@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from qp.eval.catalog import Bug
+from qp.eval.catalog import Bug, Catalog, load_catalog
 from qp.eval.generators import ModelGenerator
 from qp.eval.pipeline import evaluate
 from qp.eval.results import read_run
@@ -12,7 +12,9 @@ from tests.agent_helpers import script
 
 
 @pytest.mark.parametrize("generation_error", [False, True])
-async def test_generate_apply_execute_and_restore(session_factory, tmp_path, generation_error):
+async def test_generate_apply_execute_and_restore(
+    session_factory, tmp_path, generation_error, monkeypatch
+):
     seed = tmp_path / "seed.yaml"
     seed.write_text("service: shop\nmodule: order\ncases: []\n")
     spec = {"method": "POST", "path": "/orders", "body": {"product": "book", "quantity": 99}}
@@ -112,6 +114,9 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
     )
     out = tmp_path / "results"
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        catalog = Catalog({bug.name: bug})
+        # Recorded as the current catalog's, so the rescore below can reuse detections.
+        catalog.fingerprint = load_catalog().fingerprint
         await evaluate(
             factory=session_factory,
             controller=sut,
@@ -120,7 +125,7 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
             generator=ModelGenerator(model),
             model="function",
             tasks=[task],
-            catalog={bug.name: bug},
+            catalog=catalog,
             bugs=[bug.name],
             unavailable=[],
             repeat=1,
@@ -150,25 +155,42 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
         assert sample["indirect"]["reject_99"] == [ids["listing"]]
         assert any(i["event"] == "unrepeatable" for i in sample["issues"])
         row = manifest["matrix"]["reject_99"]
-        assert (row["added"], row["indirect"]) == (True, 0)
+        assert (row["added"], row["added_hits"], row["indirect"]) == (True, 1, 0)
         assert set(sample["run_ids"]) == {"clean", "reject_99", "recheck"}
         assert sample["tools"] == ["list_cases", "get_endpoint_spec(POST /orders)"]
 
     assert (out / "executions.jsonl").exists()
+    if not generation_error:
+        # Rendered expectations are kept so the matcher compares like with like.
+        record = json.loads((out / "executions.jsonl").read_text().splitlines()[-1])
+        assert any(r["assertion_results"] for r in record["results"])
     assert len(manifest["catalog"]) == 64
     from qp.eval.rescore import rescore
 
     task.points[0].request.body["quantity"] = 98
+    import qp.eval.rescore as rescore_module
+
     for use_db in (False, True):
         new = tmp_path / str(use_db)
+        # Pretend the source is committed: executions recovered from the database are still
+        # no archive a commit can reproduce.
+        monkeypatch.setattr(rescore_module, "source_dirty", lambda path: False)
         if use_db:
             (out / "executions.jsonl").unlink()
         await rescore(out, new, [task], session_factory if use_db else None)
         updated, rows, bases = read_run(new)
         assert bases == baseline
         assert updated["rescored"]["from"] == str(out)
+        assert updated["rescored"]["source_dirty"] is use_db
+        assert updated["rescored"]["executions"] == ("database" if use_db else "archive")
+        # A rescored run is labelled apart from its source.
+        assert updated["rescored"]["from_id"] == manifest["id"] != updated["id"]
+        # The model run checks its reference corpus, which no longer hits the changed point.
+        assert manifest["reference_failures"] == []
+        assert updated["reference_failures"] == ["boundary-reference"]
         assert updated["matrix"] == manifest["matrix"]
         assert updated["tasks"] != manifest["tasks"]
+        assert updated["stale_references"] == []
         assert rows[0]["hits"] == []
         assert rows[0]["detections"] == sample["detections"]
         if use_db:

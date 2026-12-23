@@ -62,3 +62,20 @@ def test_cross_account_points_allow_error_body():
         leak = [{"type": "json_exists", "path": "data.id"}]
         assert verdict(points[key], draft(key, method, safe)) == "hit"
         assert verdict(points[key], draft(key, method, leak)) == "guessed"
+
+
+def test_reference_corpus_exercises_rendered_assertions():
+    """CI's live reference run is what proves a {{text:N}} json_eq scores as a hit."""
+    from qp.engine.render import GENERATED
+    from qp.eval.tasks import TASKS, load_tasks
+
+    rendered = [
+        (task.id, draft.key)
+        for task in load_tasks(TASKS)
+        for draft in task.reference_set(task.seed_cases()).drafts
+        for rule in draft.case.assertions
+        if rule.type == "json_eq"
+        and isinstance(rule.expected, str)
+        and GENERATED.search(rule.expected)
+    ]
+    assert ("account-nickname", "nickname-max") in rendered

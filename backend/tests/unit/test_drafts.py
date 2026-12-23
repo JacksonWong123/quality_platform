@@ -93,3 +93,41 @@ def test_warnings_respect_final_order():
     assert not errors
     assert len(warnings) == 3
     assert all(any(term in w for w in warnings) for term in ("重复", "missing", "覆盖"))
+
+
+def test_long_literal_errors_only_cover_inputs_and_expected_values():
+    from qp.agent.drafts import long_literal_errors
+
+    case = {
+        "title": "t" * 200,
+        "method": "POST",
+        "path": "/orders",
+        "notes": "n" * 300,
+        "headers": {"X": "h" * 99},
+        "body": {"ok": "{{text:300}}", "mixed": "x" * 100 + "{{run_id}}", "short": "y" * 99},
+        "assertions": [{"type": "json_eq", "path": "data.r", "expected": ["z" * 120]}],
+    }
+    drafts = batch(draft(case=case, basis="b" * 300, confirmation_note=None))
+    errors = long_literal_errors(drafts)
+    assert [e.split(" ")[0] for e in errors] == [
+        "d1.case.body.mixed",
+        "d1.case.assertions[0].expected[0]",
+    ]
+    short = batch(
+        draft(case={**case, "headers": {}, "body": {"email": "{{email:7}}"}, "assertions": []})
+    )
+    assert long_literal_errors(short) == [
+        "d1.case.body.email 的 {{email:7}} 超出范围，N 须在 18–320"
+    ]
+    malformed = batch(
+        draft(case={**case, "headers": {}, "body": {"r": "x{{text:-1}}"}, "assertions": []})
+    )
+    assert long_literal_errors(malformed) == [
+        "d1.case.body.r 的 {{text:-1}} 写法不对，应为 {{text:N}} 或 {{email:N}}，N 为正整数"
+    ]
+    unclosed = batch(
+        draft(case={**case, "headers": {}, "body": {"r": "{{text:32}"}, "assertions": []})
+    )
+    assert long_literal_errors(unclosed) == [
+        "d1.case.body.r 的 {{text:32} 写法不对，应为 {{text:N}} 或 {{email:N}}，N 为正整数"
+    ]

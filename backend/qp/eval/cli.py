@@ -15,6 +15,7 @@ from qp.eval.compare import compare
 from qp.eval.generators import ModelGenerator, ReferenceGenerator
 from qp.eval.pipeline import evaluate
 from qp.eval.report import audit, render_report, review
+from qp.eval.results import provenance, source_dirty
 from qp.eval.sut import ComposeSut, ExternalSut
 from qp.eval.tasks import ROOT, TASKS, check_tasks, load_tasks
 from qp.eval.workspace import evaluation_lock, prepare_database
@@ -29,6 +30,14 @@ def invoke(func, *args, **kwargs):
     except Exception as exc:
         typer.echo(f"错误: {exc}", err=True)
         raise typer.Exit(2) from exc
+
+
+def pinned(origin, directory, tasks):
+    """`origin`, made dirty when the task directory or a seed is not committed as it is:
+    the worktree check covers the repository, not inputs --tasks brings from elsewhere."""
+    inputs = {Path(directory), *(t.seed for t in tasks)}
+    outside = any(source_dirty(path) for path in inputs)
+    return origin | {"dirty": origin["dirty"] or outside}
 
 
 def checked(directory):
@@ -52,7 +61,10 @@ def selection(raw, available):
 
 
 async def run_eval(tasks, only, repeat, model, bugs, concurrency, sut, base_url, out, fresh):
+    # Taken before any input is read, so a change made while loading still counts.
+    origin = await asyncio.to_thread(provenance)
     definitions, catalog = checked(tasks)
+    origin = await asyncio.to_thread(pinned, origin, tasks, definitions)
     if only:
         selected = selection(only, [t.id for t in definitions])
         definitions = [t for t in definitions if t.id in selected]
@@ -89,6 +101,7 @@ async def run_eval(tasks, only, repeat, model, bugs, concurrency, sut, base_url,
                     repeat=repeat,
                     concurrency=concurrency,
                     out=out,
+                    origin=origin,
                 )
     finally:
         await engine.dispose()
@@ -128,21 +141,44 @@ def review_command(directory: Path):
 
 
 @app.command("audit")
-def audit_command(directory: Path, n: Positive = 20, seed: int = 0):
-    invoke(audit, directory, n, seed)
+def audit_command(
+    directory: Path,
+    by: Annotated[str, typer.Option(help="抽查人，写进 labels.yaml")],
+    kind: Annotated[
+        str, typer.Option(help="human：人工抽查；agent：AI 助手抽查，可信度不计为人工")
+    ],
+    n: Positive = 20,
+    seed: int = 0,
+):
+    invoke(audit, directory, n, seed, by, kind)
 
 
 @app.command("compare")
-def compare_command(a: Path, b: Path):
-    typer.echo(invoke(compare, a, b))
+def compare_command(
+    a: Path,
+    b: Path,
+    allow_task_diff: Annotated[
+        bool, typer.Option(help="任务定义不同时仍然比较，只输出警告")
+    ] = False,
+):
+    typer.echo(invoke(compare, a, b, allow_task_diff=allow_task_diff))
 
 
 @app.command("rescore")
-def rescore_command(directory: Path, out: Annotated[Path, typer.Option()], tasks: Path = TASKS):
+def rescore_command(
+    directory: Path,
+    out: Annotated[Path, typer.Option()],
+    tasks: Path = TASKS,
+    stale_bugs: Annotated[
+        bool, typer.Option(help="开关定义变了时仍然重评分，把这些开关标为已失效、不参与对比")
+    ] = False,
+):
     from qp.eval.rescore import rescore
 
+    origin = provenance()
     definitions, _ = invoke(checked, tasks)
-    invoke(asyncio.run, rescore(directory, out, definitions))
+    origin = pinned(origin, tasks, definitions)
+    invoke(asyncio.run, rescore(directory, out, definitions, stale_bugs=stale_bugs, origin=origin))
     typer.echo(str(out / "report.md"))
 
 
@@ -168,3 +204,35 @@ def labels_import(directory: Path, file: Path):
     from qp.eval.labels import import_labels
 
     typer.echo(f"导入 {invoke(import_labels, directory, file)} 条已确认归因")
+
+
+@labels_app.command("migrate")
+def labels_migrate(
+    directory: Path,
+    out: Annotated[Path, typer.Option()],
+    source: Annotated[
+        str | None, typer.Option("--from", help="旧标注所属的运行 id，默认取重评分的来源")
+    ] = None,
+    tasks: Path = TASKS,
+):
+    from qp.eval.labels import migrate_labels
+
+    carried, unmatched = invoke(migrate_labels, directory, out, source, tasks=tasks)
+    typer.echo(f"带入 {carried} 条旧标注，均待确认；写入 {out}")
+    if unmatched:
+        typer.echo(f"对应不上、未导入的旧条目 {len(unmatched)} 条：")
+        for key in unmatched:
+            typer.echo(f"  {key}")
+
+
+regressions_app = typer.Typer(no_args_is_help=True)
+app.add_typer(regressions_app, name="regressions")
+
+
+@regressions_app.command("extract")
+def regressions_extract(directory: Path, corpus: Path | None = None):
+    from qp.eval.regressions import CORPUS, extract
+    from qp.eval.report import LABELS
+
+    count = invoke(extract, directory, LABELS, corpus or CORPUS)
+    typer.echo(f"新增 {count} 条误判语料，请逐条填写 expect")

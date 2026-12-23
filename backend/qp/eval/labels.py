@@ -2,10 +2,10 @@ import json
 
 from pydantic import BaseModel, StrictBool
 
-from qp.eval.attribution import CATEGORIES
+from qp.eval.attribution import CATEGORIES, category_name
 from qp.eval.evidence import evidence_for, grouped
 from qp.eval.report import LABELS, render_report
-from qp.eval.results import dump_yaml_atomic, read_labels, read_run, save_labels
+from qp.eval.results import dump_yaml_atomic, read_current, read_labels, save_labels
 from qp.eval.tasks import TASKS, load_tasks, read_yaml
 from qp.io.cases_yaml import yaml_format
 
@@ -35,10 +35,10 @@ def carried_labels(merge, run_id):
     return {item["id"]: item for item in doc.get("issues") or []}
 
 
-def export_labels(directory, out, labels_path=LABELS, tasks=TASKS, merge=None):
-    manifest, samples, _ = read_run(directory)
+def export_labels(directory, out, labels_path=LABELS, tasks=TASKS, merge=None, carried=None):
+    manifest, samples, _ = read_current(directory)
     existing = read_labels(labels_path, manifest["id"]).get("review", {})
-    carried = carried_labels(merge, manifest["id"])
+    carried = carried if carried is not None else carried_labels(merge, manifest["id"])
     by_task = {t.id: t for t in load_tasks(tasks)}
     seeds = {}
     issues = []
@@ -76,7 +76,7 @@ def export_labels(directory, out, labels_path=LABELS, tasks=TASKS, merge=None):
 
 
 def import_labels(directory, path, labels_path=LABELS):
-    manifest, samples, _ = read_run(directory)
+    manifest, samples, _ = read_current(directory)
     review = Review.model_validate(read_yaml(path))
     if review.run_id != manifest["id"]:
         raise ValueError("run_id mismatch")
@@ -94,3 +94,57 @@ def import_labels(directory, path, labels_path=LABELS):
         save_labels(labels_path, review.run_id, "review", updates)
     render_report(directory, labels_path)
     return len(updates)
+
+
+# Draft-level verdicts of a point, merged into its single miss issue in schema 2.
+POINT_EVENTS = ("weak", "hedged", "wrong_expectation", "unflagged", "unknown", "guessed")
+
+
+def migrated_id(old, sample_ids, issue_ids):
+    """The current issue id an older label refers to, or None."""
+    sample = next((s for s in sample_ids if old.startswith(s + "/")), None)
+    if sample is None:
+        return None
+    event, _, rest = old.removeprefix(sample + "/").partition("/")
+    if old in issue_ids:
+        return old
+    if event in POINT_EVENTS:
+        candidate = f"{sample}/miss/{rest.rpartition('/')[2]}"
+        return candidate if candidate in issue_ids else None
+    return None
+
+
+def migrate_labels(directory, out, source=None, labels_path=LABELS, tasks=TASKS):
+    """Carry labels of an older run onto this run's issues, unconfirmed, for review."""
+    manifest, samples, _ = read_current(directory)
+    source = source or (manifest.get("rescored") or {}).get("from_id")
+    if not source:
+        raise ValueError("请用 --from 指定旧标注所属的运行 id")
+    old = read_labels(labels_path, source).get("review", {})
+    sample_ids = sorted((s["id"] for s in samples), key=len, reverse=True)
+    issue_ids = {i["id"] for s in samples for i in s["issues"]}
+    carried, unmatched = {}, []
+    for key, label in old.items():
+        target = migrated_id(key, sample_ids, issue_ids)
+        if target is None:
+            unmatched.append(key)
+            continue
+        item = carried.setdefault(target, {"category": None, "notes": [], "from": []})
+        category = label.get("category") and category_name(label["category"])
+        # A point issue keeps the category its own miss label had, if there was one.
+        if category and (item["category"] is None or key == target):
+            item["category"] = category
+        if label.get("note") and label["note"] not in item["notes"]:
+            item["notes"].append(label["note"])
+        item["from"].append(key)
+    values = {
+        target: {
+            "category": item["category"],
+            "note": " / ".join(item["notes"]) or None,
+            "suggested_by": "migrate: " + ", ".join(item["from"]),
+            "confirmed": False,
+        }
+        for target, item in carried.items()
+    }
+    export_labels(directory, out, labels_path, tasks, carried=values)
+    return len(values), sorted(unmatched)

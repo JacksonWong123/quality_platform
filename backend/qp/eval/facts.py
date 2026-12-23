@@ -24,10 +24,31 @@ class Fact:
 
     created_body: dict | None = None
     owned_total: int | None = None
+    # State of the addressed resource before this request: exists, deleted or missing.
+    resource_state: str | None = None
+    order_status: str | None = None
+    # The draft's assertions as the engine rendered them for this request, when known.
+    assertions: list | None = field(default=None, repr=False)
 
     @classmethod
     def literal(cls, case):
         return cls(case.method, case.path, case.body, case.query)
+
+
+def bearer(header):
+    """(scheme, credential) as the SUT's HTTPBearer splits them: at the first space, unstripped."""
+    scheme, _, credential = (header or "").partition(" ")
+    return scheme, credential
+
+
+def rendered_assertions(case, results):
+    """The case's assertions with the expected values the engine actually rendered."""
+    if len(results) != len(case.assertions):
+        return None
+    return [
+        rule.model_copy(update={"expected": result.expected}) if hasattr(rule, "expected") else rule
+        for rule, result in zip(case.assertions, results, strict=True)
+    ]
 
 
 class History:
@@ -36,31 +57,43 @@ class History:
         self.deleted = set()
         self.accounts = set()
         self.orders = {}
+        self.removed_orders = set()
+        self.order_status = {}
         self.creations = {}
         self.emails = {}
         self.previous = []
 
-    def observe(self, case, request, response):
+    def observe(self, case, request, response, assertions=None):
         if response is None:
-            return Fact.literal(case)
+            # Not executed, but the engine may have rendered the request before skipping it:
+            # a {{text:N}} body still shows which point the draft aimed at.
+            fact = Fact.literal(case)
+            if request is not None:
+                fact.body = request.get("body", fact.body)
+                fact.query = request.get("query", fact.query)
+            return fact
         headers = {k.lower(): v for k, v in request["headers"].items()}
         auth_header = headers.get("authorization")
-        scheme, _, credential = (auth_header or "").partition(" ")
-        account = self.tokens.get(credential) if scheme.lower() == "bearer" else None
-        auth = "none" if not auth_header else "invalid"
-        if account is not None:
-            auth = "deleted" if account in self.deleted else "valid"
+        scheme, credential = bearer(auth_header)
+        account = None
+        if not auth_header:
+            auth = "none"
+        elif scheme.lower() != "bearer" or len(credential.split()) != 1:
+            # The SUT answers missing_token unless exactly one token follows "Bearer".
+            auth = "malformed"
+        else:
+            account = self.tokens.get(credential)
+            auth = "invalid"
+            if account is not None:
+                auth = "deleted" if account in self.deleted else "valid"
         resource = urlsplit(request["url"]).path.rsplit("/", 1)[-1] if "{id}" in case.path else None
-        owner_id = None
-        if case.path == "/accounts/{id}" and resource in self.accounts:
-            owner_id = resource
-        elif case.path == "/orders/{id}":
-            owner_id = self.orders.get(resource)
-        owner = (
-            None
-            if account is None or owner_id is None
-            else ("self" if owner_id == account else "other")
-        )
+        lifecycle, owner_id, status = self.resource(case.path, resource)
+        owner = None
+        if account is not None and lifecycle is not None:
+            if lifecycle != "exists":
+                owner = "nobody"
+            elif owner_id is not None:
+                owner = "self" if owner_id == account else "other"
         body = request.get("body")
         email = body.get("email") if isinstance(body, dict) else None
         state = "absent" if isinstance(body, dict) else None
@@ -90,6 +123,8 @@ class History:
             if account is not None
             else None,
             response_status=response["status"],
+            resource_state=lifecycle,
+            order_status=status,
         )
         self.previous.append(fact)
         payload = response.get("body")
@@ -115,23 +150,45 @@ class History:
                 self.emails[email.lower()] = (email, str(data["id"]))
             elif op == ("POST", "/orders", 201) and {"id", "account_id"} <= data.keys():
                 self.orders[str(data["id"])] = str(data["account_id"])
+                self.order_status[str(data["id"])] = data.get("status")
+            elif op == ("PATCH", "/orders/{id}", 200) and resource in self.orders:
+                self.order_status[resource] = data.get("status", self.order_status.get(resource))
         if op == ("DELETE", "/accounts/{id}", 204):
             self.deleted.add(resource)
         elif op == ("DELETE", "/orders/{id}", 204):
             self.orders.pop(resource, None)
+            self.order_status.pop(resource, None)
+            self.removed_orders.add(resource)
+        fact.assertions = assertions
         return fact
+
+    def resource(self, path, resource):
+        """Return the state, owner and order status of a resource as known from earlier requests."""
+        if path == "/orders/{id}":
+            if resource in self.orders:
+                return "exists", self.orders[resource], self.order_status.get(resource)
+            return ("deleted" if resource in self.removed_orders else "missing"), None, None
+        if path == "/accounts/{id}":
+            if resource in self.deleted:
+                return "deleted", None, None
+            if resource in self.accounts:
+                return "exists", resource, None
+            return "missing", None, None
+        return None, None, None
 
 
 def execution_facts(results):
     history = History()
-    return {
-        r.case_id: history.observe(
-            CaseSpec.model_validate(r.case_snapshot),
+    facts = {}
+    for r in results:
+        case = CaseSpec.model_validate(r.case_snapshot)
+        facts[r.case_id] = history.observe(
+            case,
             r.request,
             r.response if r.status in ("pass", "fail") else None,
+            rendered_assertions(case, r.assertion_results) if r.assertion_results else None,
         )
-        for r in results
-    }
+    return facts
 
 
 def reference_facts(seed, drafts):
@@ -148,7 +205,9 @@ def reference_facts(seed, drafts):
         if missing:
             facts[identifier] = Fact.literal(case)
             continue
-        status = next((r.expected for r in rules if r.type == "status_eq"), 0)
+        status = next((r.expected for r in rules if r.type == "status_eq"), None)
+        if status is None:
+            status = offline_status(history, case, request)
         data = {}
         email = (
             (request["body"] or {}).get("email", "") if isinstance(request["body"], dict) else ""
@@ -168,12 +227,32 @@ def reference_facts(seed, drafts):
                 data = {
                     "id": position,
                     "account_id": history.tokens.get(header.removeprefix("Bearer ")),
+                    "status": "created",
                 }
+        elif case.method == "PATCH" and status == 200 and isinstance(request["body"], dict):
+            data = dict(request["body"])
         facts[identifier] = history.observe(
-            case, request, {"status": status, "body": {"data": data}}
+            case, request, {"status": status, "body": {"data": data}}, rules
         )
         for extract in case.extract:
             field_name = extract.path.removeprefix("data.")
             if field_name in data:
                 variables[extract.var] = data[field_name]
     return facts
+
+
+def offline_status(history, case, request):
+    """Guess the SUT's answer for a reference case that asserts no status (unspecified points)."""
+    header = next((v for k, v in request["headers"].items() if k.lower() == "authorization"), "")
+    scheme, credential = bearer(header)
+    account = history.tokens.get(credential) if scheme.lower() == "bearer" else None
+    if case.path not in ("/accounts", "/auth/login") and (
+        account is None or account in history.deleted
+    ):
+        return 401
+    if "{id}" in case.path:
+        resource = urlsplit(request["url"]).path.rsplit("/", 1)[-1]
+        lifecycle, owner, _ = history.resource(case.path, resource)
+        if lifecycle != "exists" or owner != account:
+            return 404
+    return {"POST": 201, "DELETE": 204}.get(case.method, 200)

@@ -7,7 +7,16 @@ from pydantic import ValidationError
 from qp.agent.drafts import same_input
 from qp.engine.models import CaseSpec
 
-REQUEST_EXTRAS = ("auth", "owner", "email_state")
+REQUEST_EXTRAS = ("auth", "owner", "email_state", "resource_state", "order_status")
+OUTCOME_TEXT = {
+    "wrong": "预期错误",
+    "insufficient": "断言不足",
+    "unflagged": "未标待确认",
+    "unknown": "未判定",
+    "unexecuted": "未执行",
+    "undrafted": "未起草",
+}
+DETAIL_TEXT = {"hedged": "只标了待确认", "weak": "缺少断言"}
 
 
 def compact(value):
@@ -178,6 +187,16 @@ def evidence_for(sample, issue, task, drafts, seed):
         found["point"] = point
     by_key = {d["key"]: d for d in drafts}
     named = [by_key[draft_key]] if draft_key in by_key else []
+    if issue.get("outcome"):
+        found["outcome"] = OUTCOME_TEXT[issue["outcome"]] + (
+            f"（{DETAIL_TEXT[issue['detail']]}）" if issue.get("detail") else ""
+        )
+        if results := [
+            f"{m['draft']}: {m['result']}"
+            for m in sample.get("matches", [])
+            if m["point"] == point_id
+        ]:
+            found["results"] = results
     if issue["event"] == "miss":
         pattern = next((p.request for p in task.points if p.id == point_id), None)
         if candidates := [
@@ -196,6 +215,10 @@ def evidence_for(sample, issue, task, drafts, seed):
         errors = describe_errors(sample.get("recheck_errors", {}).get(draft_key, {}))
         if errors:
             found["errors"] = errors
+    if issue.get("affected"):
+        found["affected"] = list(issue["affected"])
+    if issue.get("owner"):
+        found["owner"] = "模型" if issue["owner"] == "model" else "框架"
     if issue["event"] == "broken":
         key = issue["id"].removeprefix(f"{sample['id']}/broken/")
         if errors := describe_errors(sample.get("clean_errors", {}).get(key, {})):
