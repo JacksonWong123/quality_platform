@@ -79,3 +79,32 @@ def test_reference_corpus_exercises_rendered_assertions():
         and GENERATED.search(rule.expected)
     ]
     assert ("account-nickname", "nickname-max") in rendered
+
+
+def test_revised_point_definitions():
+    from qp.eval.facts import Fact
+    from qp.eval.match import request_matches
+    from qp.eval.tasks import matches_value
+
+    tasks = {t.id: {p.id: p for p in t.points} for t in load_tasks(TASKS)}
+    body = tasks["order-qty-invalid"]["integral-float"].request.body
+    for value in (1.0, 2.0, 99.0):
+        assert matches_value(body, {"quantity": value})
+    for value in (0.0, 100.0, 1.5, 5):
+        assert not matches_value(body, {"quantity": value})
+    # The contract says nothing about letter case, so neither task may demand a status.
+    for name in ("account-duplicate", "account-email"):
+        assert tasks[name]["case-variant"].kind == "unspecified"
+
+    def patch(body, owner, state="exists"):
+        return Fact(
+            "PATCH", "/orders/{id}", body, {}, auth="valid", owner=owner, resource_state=state
+        )
+
+    q99 = tasks["order-patch-qty"]["patch-q99"].request
+    assert request_matches(q99, patch({"quantity": 99}, "self")) is True
+    assert request_matches(q99, patch({"quantity": 99}, "other")) is False
+    assert request_matches(q99, patch({"quantity": 99}, "nobody", "deleted")) is False
+    created = patch({"status": "created"}, "other")
+    created.order_status = "created"
+    assert request_matches(tasks["order-status"]["status-created"].request, created) is False
