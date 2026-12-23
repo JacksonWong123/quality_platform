@@ -31,6 +31,7 @@ from qp.eval.metrics import (
     draft_metrics,
     matrix,
     placeholder_checks,
+    scenario,
     split_detections,
     unrepeatable,
 )
@@ -202,6 +203,7 @@ def analyze(sample, baseline):
         "clean_errors": sample.clean_errors,
         "sample_state": f"{owner}_failure" if owner else "valid",
         "points": {p.id: p.kind for p in sample.task.points},
+        "scenarios": {p.id: scenario(p) for p in sample.task.points},
         "hits": sorted(hits),
         "outcomes": point_outcomes(
             sample.task,

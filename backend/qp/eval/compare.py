@@ -1,6 +1,16 @@
 from collections import defaultdict
 
-from qp.eval.metrics import UNUSABLE, USABLE, added_detection, cost, coverage, quality, trust
+from qp.eval.metrics import (
+    OPEN_TASK,
+    UNUSABLE,
+    USABLE,
+    added_detection,
+    cost,
+    coverage,
+    open_coverage,
+    quality,
+    trust,
+)
 from qp.eval.report import KIND_NAMES, LABELS, ratio
 from qp.eval.results import read_current, read_labels
 
@@ -69,14 +79,22 @@ def compare(a, b, labels_path=LABELS, allow_task_diff=False):
     if unpaired:
         lines += ["", f"重复次数不同、未比较 {len(unpaired)} 个：{'，'.join(unpaired)}"]
     covered = [coverage(left), coverage(right)]
-    lines += ["", "## 场景覆盖", "", "| 场景 | A 命中 | B 命中 | A 每次都中 | B 每次都中 |"]
-    lines.append("|---|---:|---:|---:|---:|")
+    lines += ["", "## 场景覆盖", ""]
+    lines += [
+        "| 场景 | A 命中 | B 命中 | A 去重后命中 | B 去重后命中 | A 每次都中 | B 每次都中 |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
     for kind, name in KIND_NAMES.items():
         c, d = covered[0][kind], covered[1][kind]
         lines.append(
             f"| {name} | {ratio(c['hit'], c['total'])} | {ratio(d['hit'], d['total'])} | "
+            f"{ratio(c['scenario_hits'], c['scenarios'])} | "
+            f"{ratio(d['scenario_hits'], d['scenarios'])} | "
             f"{c['stable']}/{c['points']} | {d['stable']}/{d['points']} |"
         )
+    opened = [open_coverage(left), open_coverage(right)]
+    if any(total for _, total in opened):
+        lines += ["", f"其中开放任务 `{OPEN_TASK}`：" + " → ".join(ratio(*o) for o in opened)]
     lines += ["", "## 缺陷检出", ""]
     # A switch stale on either side is left out of both, so the ratios share a denominator.
     stale = set(first.get("stale_bugs", [])) | set(second.get("stale_bugs", []))

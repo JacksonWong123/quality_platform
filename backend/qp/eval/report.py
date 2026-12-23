@@ -7,11 +7,13 @@ from qp.eval.attribution import CATEGORIES, OWNERS, category_name
 from qp.eval.evidence import grouped
 from qp.eval.metrics import (
     AUDIT_SIZE,
+    OPEN_TASK,
     UNKNOWN_LIMIT,
     USABLE,
     added_detection,
     cost,
     coverage,
+    open_coverage,
     quality,
     trust,
 )
@@ -94,23 +96,28 @@ def trust_section(result):
     return lines
 
 
-def coverage_section(rows):
+def coverage_section(rows, opened):
     lines = [
         "## 场景覆盖",
         "",
-        "按「点 × 重复」计数。「每次都中」按点计。",
+        "按「点 × 重复」计数。「每次都中」按点计。「去重后命中」按「场景 × 重复」计："
+        "不同任务里请求和预期都相同的点算一个场景，任何一个任务命中就算命中。",
         "",
-        "| 场景 | 命中 | 每次都中 | 断言不足 | 预期错误 | 未标待确认 | 未起草 | 未执行 / 未判定 |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        "| 场景 | 命中 | 去重后命中 | 每次都中 | 断言不足 | 预期错误 | 未标待确认 | 未起草 "
+        "| 未执行 / 未判定 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for kind, name in KIND_NAMES.items():
         c = rows[kind]
         lines.append(
-            f"| {name} | {ratio(c['hit'], c['total'])} | {c['stable']}/{c['points']} | "
+            f"| {name} | {ratio(c['hit'], c['total'])} | "
+            f"{ratio(c['scenario_hits'], c['scenarios'])} | {c['stable']}/{c['points']} | "
             f"{c['insufficient']} | {c['wrong']} | "
             f"{c['unflagged'] if kind == 'unspecified' else '—'} | {c['undrafted']} | "
             f"{c['unexecuted']} / {c['unknown']} |"
         )
+    if opened[1]:
+        lines += ["", f"其中开放任务 `{OPEN_TASK}`：{ratio(*opened)}，指令没有点名要测的内容。"]
     lines += [
         "",
         "「断言不足」：起草了，但缺少状态码或关键字段（含只标了待确认），"
@@ -254,7 +261,7 @@ def render_report(directory, labels_path=LABELS):
     sections = [
         header,
         trust_section(trust(manifest, samples, labels)),
-        coverage_section(coverage(samples)),
+        coverage_section(coverage(samples), open_coverage(samples)),
         detection_section(manifest),
         quality_section(quality(samples)),
         cost_section(manifest, cost(samples)),

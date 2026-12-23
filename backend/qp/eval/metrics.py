@@ -1,3 +1,4 @@
+import hashlib
 import json
 from collections import Counter, defaultdict
 
@@ -39,20 +40,44 @@ UNKNOWN_LIMIT = 3
 USABLE, PENDING, UNUSABLE = "可用于对比", "待人工抽查", "不可用"
 
 
+# Asks for a whole module without naming a field: what it covers was thought of unprompted.
+OPEN_TASK = "order-open"
+
+
+def scenario(point):
+    """Fingerprint of what a point tests: tasks may ask for the same scenario under other ids."""
+    text = json.dumps(point.model_dump(mode="json", exclude={"id", "basis"}), sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 def coverage(samples):
-    """Point outcomes per point kind, counted over point x repeat, plus points hit every time."""
+    """Point outcomes per point kind, counted over point x repeat, plus points hit every time
+    and scenarios x repeat, where any task hitting a scenario covers it for that repeat."""
     rows = {kind: Counter() for kind in KINDS}
     hits = defaultdict(list)
+    scenarios = defaultdict(bool)
     for s in samples:
         for point, kind in s["points"].items():
             outcome = s["outcomes"][point]["outcome"]
             rows[kind]["total"] += 1
             rows[kind][outcome] += 1
             hits[kind, s["task"], point].append(outcome == "hit")
+            scenarios[kind, s["repeat"], s["scenarios"][point]] |= outcome == "hit"
     for (kind, *_), values in hits.items():
         rows[kind]["points"] += 1
         rows[kind]["stable"] += all(values)
+    for (kind, *_), covered in scenarios.items():
+        rows[kind]["scenarios"] += 1
+        rows[kind]["scenario_hits"] += covered
     return rows
+
+
+def open_coverage(samples):
+    """(hit, total) over point x repeat of the open task, whatever the kind."""
+    outcomes = [
+        o["outcome"] for s in samples if s["task"] == OPEN_TASK for o in s["outcomes"].values()
+    ]
+    return outcomes.count("hit"), len(outcomes)
 
 
 def quality(samples):

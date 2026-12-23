@@ -88,6 +88,8 @@ def test_coverage_quality_and_added_detection():
     def row(repeat, a, b):
         return {
             "task": "t",
+            "repeat": repeat,
+            "scenarios": {"a": "A", "b": "B"},
             "points": {"a": "documented", "b": "unspecified"},
             "outcomes": {"a": {"outcome": a}, "b": {"outcome": b}},
             "metrics": {"non_prerequisite": 2, "false_positives": 1},
@@ -97,7 +99,15 @@ def test_coverage_quality_and_added_detection():
 
     samples = [row(1, "hit", "unflagged"), row(2, "hit", "hit"), row(3, "wrong", "undrafted")]
     rows = coverage(samples)
-    assert rows["documented"] == {"total": 3, "hit": 2, "wrong": 1, "points": 1, "stable": 0}
+    assert rows["documented"] == {
+        "total": 3,
+        "hit": 2,
+        "wrong": 1,
+        "points": 1,
+        "stable": 0,
+        "scenarios": 3,
+        "scenario_hits": 2,
+    }
     assert rows["unspecified"]["unflagged"] == 1 and rows["unspecified"]["undrafted"] == 1
     assert rows["implied"]["total"] == 0
     counts = quality(samples)
@@ -242,3 +252,66 @@ def test_placeholder_checks_say_whether_a_rendered_expectation_decided_a_hit():
         {"draft": "stale", "check": "failed"},
         {"draft": "skipped", "check": "unexecuted"},
     ]
+
+
+def test_a_scenario_shared_by_tasks_counts_once_per_repeat():
+    from qp.eval.metrics import coverage, open_coverage
+
+    def row(task, repeat, outcome, scenario="same"):
+        return {
+            "task": task,
+            "repeat": repeat,
+            "points": {"p": "documented"},
+            "scenarios": {"p": scenario},
+            "outcomes": {"p": {"outcome": outcome}},
+        }
+
+    samples = [
+        row("special", 1, "hit"),
+        row("order-open", 1, "undrafted"),
+        row("special", 2, "wrong"),
+        row("order-open", 2, "undrafted"),
+        row("repair", 1, "undrafted", "other"),
+        row("repair", 2, "hit", "other"),
+    ]
+    found = coverage(samples)["documented"]
+    assert (found["hit"], found["total"]) == (2, 6)
+    # Any task hitting the scenario in a repeat covers it for that repeat.
+    assert (found["scenario_hits"], found["scenarios"]) == (2, 4)
+    assert open_coverage(samples) == (0, 2)
+    assert open_coverage(samples[:1]) == (0, 0)
+
+
+def test_scenario_fingerprint_ignores_wording_but_not_the_action():
+    from qp.eval.metrics import scenario
+    from qp.eval.tasks import Point
+
+    def point(**changes):
+        fields = {
+            "id": "p",
+            "kind": "documented",
+            "request": {"method": "POST", "path": "/orders", "body": {"quantity": 0}},
+            "basis": "b",
+            "expect": {"status": 422},
+        }
+        return Point(**fields | changes)
+
+    assert scenario(point()) == scenario(point(id="q", basis="other words"))
+    for change in (
+        {"action": "update"},
+        {"expect": {"status": 400}},
+        {"kind": "implied"},
+        {"request": {"method": "POST", "path": "/orders", "body": {"quantity": False}}},
+        {"kind": "unspecified", "expect": None, "allow": ["json_not_exists"]},
+    ):
+        assert scenario(point()) != scenario(point(**change)), change
+
+
+def test_repository_tasks_have_fewer_scenarios_than_points():
+    from qp.eval.metrics import scenario
+    from qp.eval.tasks import TASKS, load_tasks
+
+    points = {(t.id, p.id): scenario(p) for t in load_tasks(TASKS) for p in t.points}
+    assert points["account-duplicate", "case-variant"] == points["account-email", "case-variant"]
+    # Repairing a seed case is another ability than writing the same input as a new case.
+    assert points["order-qty-partial", "repair-q0"] != points["order-qty-boundary", "create-q0"]

@@ -33,6 +33,7 @@ def sample_row(hit, repeat=1, task="t", state="valid", rows=1):
         "usage": {"requests": 1, "input_tokens": 10, "output_tokens": 5},
         "broken": [],
         "points": {"p": "documented"},
+        "scenarios": {"p": "S"},
         "hits": ["p"] if hit else [],
         "outcomes": {"p": {"outcome": "hit" if hit else "insufficient", "detail": None}},
         "matches": [
@@ -213,7 +214,7 @@ def test_report_sections(tmp_path):
     render_report(run, tmp_path / "labels.yaml")
     report = (run / "report.md").read_text()
     assert report.index("## 可信度") < report.index("## 场景覆盖") < report.index("## 缺陷检出")
-    assert "| 文档场景 | 1/2 (50.0%) | 0/1 | 1 | 0 | — | 0 | 0 / 0 |" in report
+    assert "| 文档场景 | 1/2 (50.0%) | 1/2 (50.0%) | 0/1 | 1 | 0 | — | 0 | 0 / 0 |" in report
     assert "草稿新增检出：1/2 (50.0%)" in report
     assert "| reuse | 否 | 1/2 | 2/2 | 对应 U 点；间接检出 1/2 |" in report
     assert "| seeded | 是 | 0/2 | 2/2 | 非目标任务 x |" in report
@@ -319,3 +320,25 @@ def test_report_says_whether_placeholder_assertions_were_checked(tmp_path):
         "| 占位符断言（模型草稿） | 已验证 0 条；未执行 1 条；覆盖点不要求该字段 1 条 |"
         in (run / "report.md").read_text()
     )
+
+
+def test_report_and_compare_show_deduplicated_and_open_coverage(tmp_path):
+    dirs = []
+    for name, hits in (("a", (True, False)), ("b", (True, True))):
+        run = result_dir(tmp_path / name, True)
+        rows = [sample_row(hits[0]), sample_row(hits[1], task="order-open")]
+        write_lines(run / "samples.jsonl", rows)
+        dirs.append(run)
+    labels = tmp_path / "labels.yaml"
+    render_report(dirs[0], labels)
+    report = (dirs[0] / "report.md").read_text()
+    # One scenario in two tasks: half the points are hit, but the scenario is covered.
+    assert "| 文档场景 | 1/2 (50.0%) | 1/1 (100.0%) | 1/2 |" in report
+    assert "其中开放任务 `order-open`：0/1 (0.0%)" in report
+    text = compare(*dirs, labels)
+    assert "| 文档场景 | 1/2 (50.0%) | 2/2 (100.0%) | 1/1 (100.0%) | 1/1 (100.0%) |" in text
+    assert "其中开放任务 `order-open`：0/1 (0.0%) → 1/1 (100.0%)" in text
+    # A run without the open task says nothing about it.
+    only = result_dir(tmp_path / "only", True)
+    render_report(only, labels)
+    assert "order-open" not in (only / "report.md").read_text()
