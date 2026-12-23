@@ -32,12 +32,16 @@ def ratio(count, total):
 
 
 def placeholder_text(checks):
-    if not checks["verified"] and not checks["failed"]:
+    if not checks:
         return "本轮未触发"
-    text = f"已验证 {len(checks['verified'])} 条"
-    if checks["failed"]:
-        text += f"；未通过 {len(checks['failed'])} 条，需核对：" + "、".join(checks["failed"])
-    return text
+    parts = [f"已验证 {len(checks.get('verified', []))} 条"]
+    if failed := checks.get("failed"):
+        parts.append(f"未通过 {len(failed)} 条，需核对：" + "、".join(failed))
+    if skipped := checks.get("unexecuted"):
+        parts.append(f"未执行 {len(skipped)} 条")
+    if unused := checks.get("unused"):
+        parts.append(f"覆盖点不要求该字段 {len(unused)} 条")
+    return "；".join(parts)
 
 
 def trust_section(result):
@@ -82,9 +86,10 @@ def trust_section(result):
         "",
         f"「{USABLE}」要求：框架原因的生成失败为 0，未判定的点不超过 {UNKNOWN_LIMIT} 个，"
         f"参考答案自检通过，匹配器抽查由人工完成（模型运行至少 {AUDIT_SIZE} 条）。"
-        "占位符断言一行只作记录：请求和 json_eq 都用了占位符的草稿，执行记录保存了渲染值"
-        "并判为命中算已验证；执行了、匹配到覆盖点却没有命中或没保存渲染值的算未通过，"
-        "要人工核对是模型写错还是评分链路有误。",
+        "占位符断言一行只作记录，统计请求和 json_eq 都用了占位符的草稿：命中的覆盖点要求"
+        "这条 json_eq 所断言的字段，算已验证（渲染后的期望参与了判定）；这样的覆盖点匹配到了"
+        "却没有命中，算未通过，要人工核对是模型写错还是评分链路有误；其余是未执行，"
+        "或匹配到的覆盖点不要求该字段、验证不到评分链路。",
     ]
     return lines
 

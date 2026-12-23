@@ -12,7 +12,9 @@ from tests.agent_helpers import script
 
 
 @pytest.mark.parametrize("generation_error", [False, True])
-async def test_generate_apply_execute_and_restore(session_factory, tmp_path, generation_error):
+async def test_generate_apply_execute_and_restore(
+    session_factory, tmp_path, generation_error, monkeypatch
+):
     seed = tmp_path / "seed.yaml"
     seed.write_text("service: shop\nmodule: order\ncases: []\n")
     spec = {"method": "POST", "path": "/orders", "body": {"product": "book", "quantity": 99}}
@@ -166,16 +168,21 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
     from qp.eval.rescore import rescore
 
     task.points[0].request.body["quantity"] = 98
+    import qp.eval.rescore as rescore_module
+
     for use_db in (False, True):
         new = tmp_path / str(use_db)
+        # Pretend the source is committed: executions recovered from the database are still
+        # no archive a commit can reproduce.
+        monkeypatch.setattr(rescore_module, "source_dirty", lambda path: False)
         if use_db:
             (out / "executions.jsonl").unlink()
         await rescore(out, new, [task], session_factory if use_db else None)
         updated, rows, bases = read_run(new)
         assert bases == baseline
         assert updated["rescored"]["from"] == str(out)
-        # The source here is no committed result, so the rescore cannot be reproduced.
-        assert updated["rescored"]["source_dirty"] is True
+        assert updated["rescored"]["source_dirty"] is use_db
+        assert updated["rescored"]["executions"] == ("database" if use_db else "archive")
         # A rescored run is labelled apart from its source.
         assert updated["rescored"]["from_id"] == manifest["id"] != updated["id"]
         # The model run checks its reference corpus, which no longer hits the changed point.

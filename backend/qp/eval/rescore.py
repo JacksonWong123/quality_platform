@@ -181,8 +181,14 @@ async def rescore(source, out, tasks, factory=None, stale_bugs=False, origin=Non
     with TemporaryDirectory() as scratch:
         copy = Path(scratch) / "source"
         unsaved = await asyncio.to_thread(snapshot, source, copy)
+        # Without the archive, executions come back from the database, which no commit holds.
+        archived = (copy / "executions.jsonl").exists()
         manifest = await scored(copy, out, tasks, catalog, factory, stale_bugs)
-    manifest["rescored"] |= {"from": str(source), "source_dirty": unsaved}
+    manifest["rescored"] |= {
+        "from": str(source),
+        "executions": "archive" if archived else "database",
+        "source_dirty": unsaved or not archived,
+    }
     # What this command wrote is no input, wherever --out put it.
     end = await asyncio.to_thread(provenance, exclude=[out])
     manifest["rescored"] |= settled(origin, end)

@@ -171,52 +171,74 @@ def test_added_detection_compares_each_task_with_its_own_seed():
     assert (row["seed"], row["hits"], row["added"]) == (True, 1, True)
 
 
-def test_placeholder_checks_find_drafts_whose_request_and_json_eq_share_a_placeholder():
+def test_placeholder_checks_say_whether_a_rendered_expectation_decided_a_hit():
+    from types import SimpleNamespace
+
     from qp.agent.drafts import CaseDraft
     from qp.engine.models import AssertionResult
     from qp.eval.facts import Fact, rendered_assertions
     from qp.eval.metrics import placeholder_checks
 
-    def drafted(key, body, expected):
+    def drafted(key, expected="{{text:32}}", field="data.nickname", **request):
         assertions = [{"type": "status_eq", "expected": 200}]
         if expected is not None:
-            assertions.append({"type": "json_eq", "path": "data.nickname", "expected": expected})
-        case = {"title": key, "method": "PATCH", "path": "/accounts/me", "body": body}
-        return CaseDraft(
-            key=key,
-            action="create",
-            basis="b",
-            coverage="c",
-            case=case | {"assertions": assertions},
+            assertions.append({"type": "json_eq", "path": field, "expected": expected})
+        case = {"title": key, "method": "PATCH", "path": "/accounts/me", "assertions": assertions}
+        case |= request or {"body": {"nickname": "{{text:32}}"}}
+        return CaseDraft(key=key, action="create", basis="b", coverage="c", case=case)
+
+    def rendered(draft):
+        results = [
+            AssertionResult(type=a.type, passed=True, expected="a" * 30 + "32", message="")
+            for a in draft.case.assertions
+        ]
+        return Fact(
+            "PATCH", "/accounts/me", {}, {}, assertions=rendered_assertions(draft.case, results)
         )
 
-    both = drafted("both", {"nickname": "{{text:32}}"}, "{{text:32}}")
-    stale = drafted("stale", {"nickname": "{{text:32}}"}, "{{text:32}}")
-    literal = drafted("literal", {"nickname": "{{text:32}}"}, "abc")
-    plain = drafted("plain", {"nickname": "abc"}, None)
-    value = "a" * 30 + "32"
-    results = [
-        AssertionResult(type="status_eq", passed=True, expected=200, actual=200, message=""),
-        AssertionResult(type="json_eq", passed=True, expected=value, actual=value, message=""),
-    ]
-    facts = {
-        "both": Fact(
-            "PATCH",
-            "/accounts/me",
-            {"nickname": value},
-            {},
-            assertions=rendered_assertions(both.case, results),
+    def point(id, *paths):
+        return SimpleNamespace(id=id, expect=SimpleNamespace(json_paths=dict.fromkeys(paths)))
+
+    task = SimpleNamespace(
+        points=[point("nickname-max", "data.nickname"), point("status-only"), point("other", "x")]
+    )
+    drafts = {
+        "verified": drafted("verified"),
+        # The placeholder sits in a path parameter, not the body.
+        "in-path": drafted(
+            "in-path",
+            field="data.id",
+            path="/accounts/{id}",
+            path_params={"id": "{{text:12}}"},
+            body=None,
         ),
+        # A hit on a point that asks only for the status says nothing about the json_eq.
+        "unused": drafted("unused"),
+        "failed": drafted("failed"),
         # Records written before rendered assertions were kept.
-        "stale": Fact("PATCH", "/accounts/me", {"nickname": value}, {}),
+        "stale": drafted("stale"),
+        "skipped": drafted("skipped"),
+        "literal": drafted("literal", expected="abc"),
+        "plain": drafted("plain", expected=None, body={"nickname": "abc"}),
     }
+    facts = {k: rendered(d) for k, d in drafts.items() if k not in ("stale", "skipped")}
+    facts["stale"] = Fact("PATCH", "/accounts/me", {}, {})
+    task.points.append(point("by-id", "data.id"))
     matches = [
-        {"draft": "both", "point": "nickname-max", "result": "hit"},
-        {"draft": "both", "point": "seen", "result": "duplicate"},
+        {"draft": "verified", "point": "nickname-max", "result": "hit"},
+        {"draft": "verified", "point": "seen", "result": "duplicate"},
+        {"draft": "in-path", "point": "by-id", "result": "hit"},
+        {"draft": "unused", "point": "status-only", "result": "hit"},
+        {"draft": "failed", "point": "nickname-max", "result": "weak"},
         {"draft": "stale", "point": "nickname-max", "result": "weak"},
+        {"draft": "skipped", "point": "nickname-max", "result": "unexecuted"},
     ]
-    checks = placeholder_checks([both, stale, literal, plain], facts, {"both", "stale"}, matches)
-    assert checks == [
-        {"draft": "both", "executed": True, "rendered": True, "results": ["hit"]},
-        {"draft": "stale", "executed": True, "rendered": False, "results": ["weak"]},
+    executed = set(drafts) - {"skipped"}
+    assert placeholder_checks(task, list(drafts.values()), facts, executed, matches) == [
+        {"draft": "verified", "check": "verified"},
+        {"draft": "in-path", "check": "verified"},
+        {"draft": "unused", "check": "unused"},
+        {"draft": "failed", "check": "failed"},
+        {"draft": "stale", "check": "failed"},
+        {"draft": "skipped", "check": "unexecuted"},
     ]

@@ -224,7 +224,7 @@ def analyze(sample, baseline):
         "recheck_errors": sample.recheck_errors,
         "broken": broken,
         "metrics": draft_metrics(ids, sample.clean, ordinary, matches, sample.unstable),
-        "placeholder_checks": placeholder_checks(drafts, facts, executed, matches),
+        "placeholder_checks": placeholder_checks(sample.task, drafts, facts, executed, matches),
     }
     row["issues"] = issues_for(row, sample.task)
     return row

@@ -299,17 +299,23 @@ def test_report_says_whether_placeholder_assertions_were_checked(tmp_path):
     render_report(run, tmp_path / "labels.yaml")
     assert "| 占位符断言（模型草稿） | 本轮未触发 |" in (run / "report.md").read_text()
     checks = [
-        {"draft": "ok", "executed": True, "rendered": True, "results": ["hit"]},
-        {"draft": "lost", "executed": True, "rendered": False, "results": ["hit"]},
-        {"draft": "weak", "executed": True, "rendered": True, "results": ["weak"]},
-        # Neither a skipped draft nor one matching no point says anything about scoring.
-        {"draft": "skipped", "executed": False, "rendered": False, "results": ["unexecuted"]},
-        {"draft": "extra", "executed": True, "rendered": True, "results": []},
+        {"draft": "ok", "check": "verified"},
+        {"draft": "wrong", "check": "failed"},
+        {"draft": "skipped", "check": "unexecuted"},
+        {"draft": "status-only", "check": "unused"},
     ]
     rows[0]["placeholder_checks"] = checks
     write_lines(run / "samples.jsonl", rows)
     render_report(run, tmp_path / "labels.yaml")
     assert (
-        "| 占位符断言（模型草稿） | 已验证 1 条；未通过 2 条，需核对：t-r1/lost、t-r1/weak |"
+        "| 占位符断言（模型草稿） | 已验证 1 条；未通过 1 条，需核对：t-r1/wrong；"
+        "未执行 1 条；覆盖点不要求该字段 1 条 |" in (run / "report.md").read_text()
+    )
+    # Drafts were written but none could check the chain: not the same as none written.
+    rows[0]["placeholder_checks"] = checks[2:]
+    write_lines(run / "samples.jsonl", rows)
+    render_report(run, tmp_path / "labels.yaml")
+    assert (
+        "| 占位符断言（模型草稿） | 已验证 0 条；未执行 1 条；覆盖点不要求该字段 1 条 |"
         in (run / "report.md").read_text()
     )

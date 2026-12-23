@@ -15,7 +15,7 @@ from qp.eval.compare import compare
 from qp.eval.generators import ModelGenerator, ReferenceGenerator
 from qp.eval.pipeline import evaluate
 from qp.eval.report import audit, render_report, review
-from qp.eval.results import provenance
+from qp.eval.results import provenance, source_dirty
 from qp.eval.sut import ComposeSut, ExternalSut
 from qp.eval.tasks import ROOT, TASKS, check_tasks, load_tasks
 from qp.eval.workspace import evaluation_lock, prepare_database
@@ -30,6 +30,14 @@ def invoke(func, *args, **kwargs):
     except Exception as exc:
         typer.echo(f"错误: {exc}", err=True)
         raise typer.Exit(2) from exc
+
+
+def pinned(origin, directory, tasks):
+    """`origin`, made dirty when the task directory or a seed is not committed as it is:
+    the worktree check covers the repository, not inputs --tasks brings from elsewhere."""
+    inputs = {Path(directory), *(t.seed for t in tasks)}
+    outside = any(source_dirty(path) for path in inputs)
+    return origin | {"dirty": origin["dirty"] or outside}
 
 
 def checked(directory):
@@ -56,6 +64,7 @@ async def run_eval(tasks, only, repeat, model, bugs, concurrency, sut, base_url,
     # Taken before any input is read, so a change made while loading still counts.
     origin = await asyncio.to_thread(provenance)
     definitions, catalog = checked(tasks)
+    origin = await asyncio.to_thread(pinned, origin, tasks, definitions)
     if only:
         selected = selection(only, [t.id for t in definitions])
         definitions = [t for t in definitions if t.id in selected]
@@ -168,6 +177,7 @@ def rescore_command(
 
     origin = provenance()
     definitions, _ = invoke(checked, tasks)
+    origin = pinned(origin, tasks, definitions)
     invoke(asyncio.run, rescore(directory, out, definitions, stale_bugs=stale_bugs, origin=origin))
     typer.echo(str(out / "report.md"))
 

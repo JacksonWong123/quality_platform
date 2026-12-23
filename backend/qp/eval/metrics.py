@@ -154,52 +154,50 @@ def uses_generated(value):
     return bool(GENERATED.search(json.dumps(value, ensure_ascii=False, default=str)))
 
 
-def placeholder_checks(drafts, facts, executed, matches):
-    """Drafts whose request and json_eq expectation both use a generated string, with
-    whether the engine's rendering of the expectation reached the matcher.
+def placeholder_checks(task, drafts, facts, executed, matches):
+    """Drafts whose request and json_eq expectation both use a generated string, and whether
+    the engine's rendering of that expectation decided a hit:
 
-    `rendered` says the execution record kept the expectation with no placeholder left;
-    `results` are the draft's outcomes on task points.
+    - verified: a hit on a point that requires the field the json_eq asserts;
+    - failed: such a point matched without a hit, e.g. the rendering was not kept;
+    - unused: executed, but no matched point requires that field;
+    - unexecuted: the draft was skipped or errored.
     """
+    required = {p.id: set(p.expect.json_paths) if p.expect else set() for p in task.points}
     rows = []
     for draft in drafts:
         case = draft.case
-        expectations = [
-            a for a in case.assertions if a.type == "json_eq" and uses_generated(a.expected)
-        ]
-        if not expectations or not uses_generated([case.path, case.query, case.headers, case.body]):
+        paths = {
+            a.path for a in case.assertions if a.type == "json_eq" and uses_generated(a.expected)
+        }
+        request = [case.path_params, case.query, case.headers, case.body]
+        if not paths or not uses_generated(request):
             continue
         kept = (facts.get(draft.key) and facts[draft.key].assertions) or None
         rendered = kept is not None and not uses_generated(
             [getattr(a, "expected", None) for a in kept]
         )
-        results = {
+        decisive = [
             m["result"]
             for m in matches
-            if m["draft"] == draft.key and m["point"] and m["result"] != "duplicate"
-        }
-        rows.append(
-            {
-                "draft": draft.key,
-                "executed": draft.key in executed,
-                "rendered": rendered,
-                "results": sorted(results),
-            }
-        )
+            if m["draft"] == draft.key and required.get(m["point"], set()) & paths
+        ]
+        if draft.key not in executed:
+            check = "unexecuted"
+        elif rendered and "hit" in decisive:
+            check = "verified"
+        else:
+            check = "failed" if decisive else "unused"
+        rows.append({"draft": draft.key, "check": check})
     return rows
 
 
 def placeholder_summary(samples):
-    """Verified: executed, rendered and a hit. Failed: executed and matched a point, but the
-    rendering was not kept or no hit came of it; a person checks which side was wrong."""
-    verified, failed = [], []
+    found = defaultdict(list)
     for sample in samples:
-        for check in sample.get("placeholder_checks", []):
-            if not check["executed"] or not check["results"]:
-                continue
-            ok = check["rendered"] and "hit" in check["results"]
-            (verified if ok else failed).append(f"{sample['id']}/{check['draft']}")
-    return {"verified": verified, "failed": failed}
+        for row in sample.get("placeholder_checks", []):
+            found[row["check"]].append(f"{sample['id']}/{row['draft']}")
+    return dict(found)
 
 
 def credited(sample, bug, seeded):

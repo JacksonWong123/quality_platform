@@ -8,7 +8,7 @@ way, update PINNED to the new fingerprint.
 
 from qp.eval.results import SCORER_VERSION, scorer_fingerprint
 
-PINNED = "231a089b6684c452594bebe42dcf36fb7d12ddb1c2f04c22082942a64b881c38"
+PINNED = "989711e10638c07b424a7eec5dac5712b4fa33cfce8bc700effc21253ffa93ae"
 
 
 def test_scoring_code_matches_the_pinned_fingerprint():
@@ -136,3 +136,17 @@ def test_a_rescore_source_must_be_committed_as_it_is(tmp_path):
         elsewhere.mkdir(parents=True)
         (elsewhere / "samples.jsonl").write_text("{}\n")
         assert source_dirty(elsewhere, repo) is True
+
+
+def test_inputs_from_outside_the_repository_make_a_run_unreproducible(tmp_path):
+    from qp.eval.cli import pinned
+    from qp.eval.tasks import ROOT, load_tasks
+
+    clean = {"git_sha": "a", "dirty": False}
+    tasks = load_tasks(ROOT / "evals/tasks")
+    (tmp_path / "t.yaml").write_bytes(tasks[0]._source_bytes)
+    # --tasks outside the repository: its tasks are in no commit.
+    assert pinned(clean, tmp_path, tasks[:1]) == {"git_sha": "a", "dirty": True}
+    # So is a seed outside it, wherever the task file lives.
+    tasks[0].seed = tmp_path / "seed.yaml"
+    assert pinned(clean, ROOT / "evals/tasks", tasks[:1])["dirty"] is True
