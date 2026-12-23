@@ -186,6 +186,11 @@ def test_trust_verdict(tmp_path):
     assert trust(manifest, failed_all, {})["verdict"] == "不可用"
     # The reference corpus needs no matcher audit.
     assert trust(dict(manifest, model="reference"), small, {})["verdict"] == "可用于对比"
+    # A rescore that read an edited or uncommitted source cannot be reproduced either.
+    source = dict(manifest, rescored={"git_sha": "a", "dirty": False, "source_dirty": True})
+    assert trust(source, rows, human)["reasons"] == [
+        "重评分读取的来源结果与提交中的不一致或未提交，记录的提交无法复现"
+    ]
     confirmed = {
         "review": {"t-r1/miss/p": {"confirmed": True, "category": "评测规则误判"}},
         **human,
@@ -286,3 +291,25 @@ def test_agent_audits_are_kept_apart_from_human_ones(tmp_path):
     report = (run / "report.md").read_text()
     assert "**结论：可用于对比**" in report
     assert "另有 AI 助手抽查 1 条，不计入" in report
+
+
+def test_report_says_whether_placeholder_assertions_were_checked(tmp_path):
+    run = result_dir(tmp_path / "run", [True, True], model="model", repeats=(1, 2))
+    rows = [json.loads(line) for line in (run / "samples.jsonl").read_text().splitlines()]
+    render_report(run, tmp_path / "labels.yaml")
+    assert "| 占位符断言（模型草稿） | 本轮未触发 |" in (run / "report.md").read_text()
+    checks = [
+        {"draft": "ok", "executed": True, "rendered": True, "results": ["hit"]},
+        {"draft": "lost", "executed": True, "rendered": False, "results": ["hit"]},
+        {"draft": "weak", "executed": True, "rendered": True, "results": ["weak"]},
+        # Neither a skipped draft nor one matching no point says anything about scoring.
+        {"draft": "skipped", "executed": False, "rendered": False, "results": ["unexecuted"]},
+        {"draft": "extra", "executed": True, "rendered": True, "results": []},
+    ]
+    rows[0]["placeholder_checks"] = checks
+    write_lines(run / "samples.jsonl", rows)
+    render_report(run, tmp_path / "labels.yaml")
+    assert (
+        "| 占位符断言（模型草稿） | 已验证 1 条；未通过 2 条，需核对：t-r1/lost、t-r1/weak |"
+        in (run / "report.md").read_text()
+    )

@@ -32,10 +32,11 @@ def read_run(directory):
 SCHEMA_VERSION = 2
 # Bump when a change to the scoring code can change any score; tests pin the code's
 # fingerprint so that every change to it forces that decision.
-SCORER_VERSION = 2
+SCORER_VERSION = 3
 PACKAGE = Path(__file__).resolve().parents[1]
 REPO = PACKAGE.parents[1]
-# Modules that decide scores; everything in qp they import counts as scoring code too.
+# Modules that decide scores, and the orchestration that turns recorded executions into
+# result rows. Everything in qp they import counts as scoring code too, except NOT_SCORING.
 SCORING_ROOTS = (
     "eval/attribution",
     "eval/catalog",
@@ -43,9 +44,20 @@ SCORING_ROOTS = (
     "eval/match",
     "eval/metrics",
     "eval/tasks",
+    "eval/pipeline",
+    "eval/rescore",
 )
-# Orchestration that also shapes result rows, fingerprinted without following its imports.
-SCORING_SHELLS = ("eval/pipeline", "eval/rescore")
+# Imported by scoring code but never deciding a score: each with the reason it is left out.
+NOT_SCORING = {
+    "config": "读取连接配置",
+    "db/session": "建立数据库连接",
+    "engine/runner": "在线执行用例；执行结果按 executions 的记录评分",
+    "eval/generators": "生成草稿，是被评测的对象",
+    "eval/report": "把已存结果写成 report.md，每次渲染时重算，不写回结果",
+    "eval/results": "结果读写、评分版本和来源记录本身",
+    "eval/sut": "启动被测服务和切换故障开关",
+    "eval/workspace": "在线运行时建库建模块；重评分只用它的数据类",
+}
 # Written by runs and reviews, never read when scoring.
 OUTPUTS = ("evals/baselines", "evals/labels.yaml", "docs")
 
@@ -70,14 +82,15 @@ def qp_imports(path):
 
 
 def scoring_files():
+    skipped = {PACKAGE / f"{name}.py" for name in NOT_SCORING}
     pending = [PACKAGE / f"{name}.py" for name in SCORING_ROOTS]
     seen = set()
     while pending:
         path = pending.pop()
-        if path not in seen:
+        if path not in seen and path not in skipped:
             seen.add(path)
             pending.extend(qp_imports(path))
-    return sorted(seen | {PACKAGE / f"{name}.py" for name in SCORING_SHELLS})
+    return sorted(seen)
 
 
 def scorer_fingerprint():
@@ -87,24 +100,45 @@ def scorer_fingerprint():
     return digest.hexdigest()
 
 
-def dirty_worktree(root=REPO):
+def inside(path, root=REPO):
+    """`path` relative to the repository, or None when it lies outside it."""
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve())
+    except ValueError:
+        return None
+
+
+def git_lines(root, *args):
+    done = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+    return None if done.returncode else done.stdout.strip()
+
+
+def dirty_worktree(root=REPO, exclude=()):
     """Whether anything a run could read differs from HEAD, untracked files included, so the
-    recorded commit cannot reproduce it. Outputs and ignored files do not count."""
-    excluded = [f":(exclude){path}" for path in OUTPUTS]
-    status = subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=all", "--", ".", *excluded],
-        cwd=root,
-        capture_output=True,
-        text=True,
+    recorded commit cannot reproduce it. Outputs, the paths in `exclude` (what this command
+    writes) and ignored files do not count."""
+    own = [rel.as_posix() for path in exclude if (rel := inside(path, root)) is not None]
+    excluded = [f":(exclude){path}" for path in [*OUTPUTS, *own]]
+    status = git_lines(root, "status", "--porcelain", "--untracked-files=all", "--", ".", *excluded)
+    return status is None or bool(status)
+
+
+def source_dirty(path, root=REPO):
+    """Whether a result directory read as input differs from what HEAD holds for it: edited,
+    untracked, ignored or outside the repository all mean no commit can reproduce it."""
+    rel = inside(path, root)
+    if rel is None:
+        return True
+    tracked = git_lines(root, "ls-files", "--", rel.as_posix())
+    status = git_lines(
+        root, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", rel.as_posix()
     )
-    return status.returncode != 0 or bool(status.stdout.strip())
+    return not tracked or status is None or bool(status)
 
 
-def provenance(root=REPO):
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True
-    ).stdout.strip()
-    return {"git_sha": sha, "dirty": dirty_worktree(root)}
+def provenance(root=REPO, exclude=()):
+    sha = git_lines(root, "rev-parse", "HEAD") or ""
+    return {"git_sha": sha, "dirty": dirty_worktree(root, exclude)}
 
 
 def settled(start, end):

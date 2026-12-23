@@ -8,7 +8,7 @@ way, update PINNED to the new fingerprint.
 
 from qp.eval.results import SCORER_VERSION, scorer_fingerprint
 
-PINNED = "0cff915fd4bddbb561b566d60785660cb9e604c06615566ea2c88600566cc5cb"
+PINNED = "231a089b6684c452594bebe42dcf36fb7d12ddb1c2f04c22082942a64b881c38"
 
 
 def test_scoring_code_matches_the_pinned_fingerprint():
@@ -64,9 +64,75 @@ def test_provenance_is_dirty_if_it_changed_during_the_run():
     assert settled(clean, {"git_sha": "b", "dirty": False}) == {"git_sha": "a", "dirty": True}
 
 
-def test_fingerprint_covers_what_scoring_imports():
+def test_fingerprint_covers_what_scoring_and_restoring_import():
     from qp.eval.results import scoring_files
 
     names = {p.as_posix().split("qp/", 1)[1] for p in scoring_files()}
     assert {"eval/match.py", "agent/drafts.py", "engine/http.py", "engine/render.py"} <= names
     assert {"eval/pipeline.py", "eval/rescore.py"} <= names
+    # The archive model decides which rendered assertions a rescore gets back.
+    assert "eval/executions.py" in names
+    # Generation and live execution produce what is scored; they do not score it.
+    assert not names & {"agent/generate.py", "agent/prompts.py", "engine/runner.py"}
+
+
+def test_only_declared_live_modules_are_left_out_of_the_fingerprint():
+    from qp.eval.results import NOT_SCORING, PACKAGE, qp_imports, scoring_files
+
+    imported = {
+        i.relative_to(PACKAGE).with_suffix("").as_posix()
+        for path in scoring_files()
+        for i in qp_imports(path)
+    }
+    # Every exclusion names a module scoring code imports, with the reason it is left out.
+    assert set(NOT_SCORING) <= imported
+    assert all(NOT_SCORING.values())
+
+
+def committed(root, files, ignore=""):
+    for path, text in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text)
+    (root / ".gitignore").write_text(ignore)
+    git(root, "init", "-q")
+    git(root, "add", ".")
+    git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+    return root
+
+
+def test_dirty_worktree_leaves_out_the_commands_own_output(tmp_path):
+    from qp.eval.results import dirty_worktree
+
+    repo = committed(tmp_path / "repo", {"a.txt": "a\n"})
+    (repo / "custom-out").mkdir()
+    (repo / "custom-out/samples.jsonl").write_text("{}\n")
+    assert dirty_worktree(repo) is True
+    assert dirty_worktree(repo, exclude=[repo / "custom-out"]) is False
+    # An output outside the repository is no part of it and breaks nothing.
+    assert dirty_worktree(repo, exclude=[tmp_path / "elsewhere"]) is True
+    (repo / "custom-out/samples.jsonl").unlink()
+    assert dirty_worktree(repo, exclude=[tmp_path / "elsewhere"]) is False
+
+
+def test_a_rescore_source_must_be_committed_as_it_is(tmp_path):
+    from qp.eval.results import source_dirty
+
+    repo = committed(
+        tmp_path / "repo",
+        {"evals/baselines/b/samples.jsonl": "{}\n", "evals/baselines/b/traces/t.json": "{}"},
+        ignore="/evals/results/\n",
+    )
+    source = repo / "evals/baselines/b"
+    assert source_dirty(source, repo) is False
+    (source / "samples.jsonl").write_text('{"hits": []}\n')
+    assert source_dirty(source, repo) is True
+    git(repo, "checkout", "-q", ".")
+    (source / "traces/extra.json").write_text("{}")
+    assert source_dirty(source, repo) is True
+    (source / "traces/extra.json").unlink()
+    assert source_dirty(source, repo) is False
+    # Results no commit holds cannot be reproduced from one.
+    for elsewhere in (repo / "evals/results/r", repo / "evals/baselines/new", tmp_path / "out"):
+        elsewhere.mkdir(parents=True)
+        (elsewhere / "samples.jsonl").write_text("{}\n")
+        assert source_dirty(elsewhere, repo) is True

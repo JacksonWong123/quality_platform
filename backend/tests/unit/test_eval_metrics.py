@@ -169,3 +169,54 @@ def test_added_detection_compares_each_task_with_its_own_seed():
     plain_drafts = [sample("seeded", 1, ["seed-case"]), sample("plain", 1, ["draft"])]
     row = matrix(["bug"], plain_drafts, baselines, "model")["bug"]
     assert (row["seed"], row["hits"], row["added"]) == (True, 1, True)
+
+
+def test_placeholder_checks_find_drafts_whose_request_and_json_eq_share_a_placeholder():
+    from qp.agent.drafts import CaseDraft
+    from qp.engine.models import AssertionResult
+    from qp.eval.facts import Fact, rendered_assertions
+    from qp.eval.metrics import placeholder_checks
+
+    def drafted(key, body, expected):
+        assertions = [{"type": "status_eq", "expected": 200}]
+        if expected is not None:
+            assertions.append({"type": "json_eq", "path": "data.nickname", "expected": expected})
+        case = {"title": key, "method": "PATCH", "path": "/accounts/me", "body": body}
+        return CaseDraft(
+            key=key,
+            action="create",
+            basis="b",
+            coverage="c",
+            case=case | {"assertions": assertions},
+        )
+
+    both = drafted("both", {"nickname": "{{text:32}}"}, "{{text:32}}")
+    stale = drafted("stale", {"nickname": "{{text:32}}"}, "{{text:32}}")
+    literal = drafted("literal", {"nickname": "{{text:32}}"}, "abc")
+    plain = drafted("plain", {"nickname": "abc"}, None)
+    value = "a" * 30 + "32"
+    results = [
+        AssertionResult(type="status_eq", passed=True, expected=200, actual=200, message=""),
+        AssertionResult(type="json_eq", passed=True, expected=value, actual=value, message=""),
+    ]
+    facts = {
+        "both": Fact(
+            "PATCH",
+            "/accounts/me",
+            {"nickname": value},
+            {},
+            assertions=rendered_assertions(both.case, results),
+        ),
+        # Records written before rendered assertions were kept.
+        "stale": Fact("PATCH", "/accounts/me", {"nickname": value}, {}),
+    }
+    matches = [
+        {"draft": "both", "point": "nickname-max", "result": "hit"},
+        {"draft": "both", "point": "seen", "result": "duplicate"},
+        {"draft": "stale", "point": "nickname-max", "result": "weak"},
+    ]
+    checks = placeholder_checks([both, stale, literal, plain], facts, {"both", "stale"}, matches)
+    assert checks == [
+        {"draft": "both", "executed": True, "rendered": True, "results": ["hit"]},
+        {"draft": "stale", "executed": True, "rendered": False, "results": ["weak"]},
+    ]

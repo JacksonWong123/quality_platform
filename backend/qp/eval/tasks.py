@@ -29,7 +29,11 @@ RuleType = Literal["status_eq", "json_exists", "json_not_exists", "json_eq"]
 
 
 def read_yaml(path):
-    return YAML(typ="safe").load(path.read_text(encoding="utf-8"))
+    return parse_yaml(path.read_bytes())
+
+
+def parse_yaml(data):
+    return YAML(typ="safe").load(data.decode("utf-8"))
 
 
 def validate_pattern(node):
@@ -211,6 +215,8 @@ class Point(Scenario):
 
 class EvalTask(Model):
     _source_bytes: bytes = PrivateAttr(default=b"")
+    # The seed as first read: every repeat and the recorded hash use this one snapshot.
+    _seed_bytes: bytes | None = PrivateAttr(default=None)
     id: str = Field(pattern=r"^[a-z0-9-]{1,60}$")
     module: Literal["order", "account"]
     seed: Path
@@ -227,8 +233,14 @@ class EvalTask(Model):
             raise ValueError("duplicate point id")
         return self
 
+    @property
+    def seed_bytes(self):
+        if self._seed_bytes is None:
+            self._seed_bytes = self.seed.read_bytes()
+        return self._seed_bytes
+
     def seed_cases(self):
-        doc = parse_document(read_yaml(self.seed))
+        doc = parse_document(parse_yaml(self.seed_bytes))
         if doc.module != self.module:
             raise ValueError(f"{self.id}: seed module mismatch")
         return [case.model_copy(update={"id": uuid4()}) for case in doc.cases]
@@ -252,9 +264,11 @@ def load_tasks(directory):
     tasks = []
     for path in sorted(Path(directory).glob("*.yaml")):
         try:
-            task = EvalTask.model_validate(read_yaml(path))
-            task._source_bytes = path.read_bytes()
+            source = path.read_bytes()
+            task = EvalTask.model_validate(parse_yaml(source))
+            task._source_bytes = source
             task.seed = (path.parent / task.seed).resolve()
+            task.seed_bytes  # noqa: B018 - read now, with the task file
             tasks.append(task)
         except Exception as exc:
             raise ValueError(f"{path}: {exc}") from exc

@@ -3,6 +3,8 @@ import json
 import shutil
 import subprocess
 from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -11,12 +13,20 @@ from qp.config import Settings
 from qp.db.session import make_engine
 from qp.engine.models import CaseSpec
 from qp.eval.catalog import Bug, catalog_at, changed_bugs, definitions_of, load_catalog
-from qp.eval.executions import LEGACY_CATALOG, RunRecord, catalog_hash, recover
+from qp.eval.executions import LEGACY_CATALOG, RunRecord, recover
 from qp.eval.facts import execution_facts
 from qp.eval.metrics import matrix
 from qp.eval.pipeline import CLEAN, RECHECK, Sample, analyze, reference_failures, task_hash
 from qp.eval.report import render_report
-from qp.eval.results import SCORER_VERSION, provenance, read_run, settled, write_json, write_lines
+from qp.eval.results import (
+    SCORER_VERSION,
+    provenance,
+    read_run,
+    settled,
+    source_dirty,
+    write_json,
+    write_lines,
+)
 from qp.eval.workspace import Workspace
 
 
@@ -134,17 +144,17 @@ def legacy_catalog(manifest, recorded):
     raise error
 
 
-def stale_switches(manifest, fingerprint, allow):
+def stale_switches(manifest, catalog, allow):
     """Switches redefined since the run; refused unless the caller accepts losing them."""
     recorded = manifest.get("catalog", LEGACY_CATALOG)
-    if recorded == fingerprint:
+    if recorded == catalog.fingerprint:
         return []
     if "catalog_definitions" in manifest:
         # Kept by runs and rescores since the switch-by-switch comparison was added.
         old = {name: Bug.model_validate(d) for name, d in manifest["catalog_definitions"].items()}
     else:
         old = legacy_catalog(manifest, recorded)
-    stale = changed_bugs(old, load_catalog(), manifest["bugs"])
+    stale = changed_bugs(old, catalog, manifest["bugs"])
     if stale and not allow:
         raise ValueError(
             "catalog changed, cannot reuse detections of "
@@ -154,32 +164,49 @@ def stale_switches(manifest, fingerprint, allow):
     return stale
 
 
+def snapshot(source, into):
+    """Copy a result directory to score, noting whether it is the committed version; the
+    check runs before and after the copy so an edit made meanwhile counts as well."""
+    before = source_dirty(source)
+    shutil.copytree(source, into)
+    return before or source_dirty(source)
+
+
 async def rescore(source, out, tasks, factory=None, stale_bugs=False, origin=None):
     """`origin` is the provenance taken when the caller loaded the task definitions."""
     origin = origin or await asyncio.to_thread(provenance)
-    manifest = read_run(source)[0]
-    fingerprint = catalog_hash()
-    stale = stale_switches(manifest, fingerprint, stale_bugs)
+    catalog = load_catalog()
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"result directory must be empty: {out}")
+    with TemporaryDirectory() as scratch:
+        copy = Path(scratch) / "source"
+        unsaved = await asyncio.to_thread(snapshot, source, copy)
+        manifest = await scored(copy, out, tasks, catalog, factory, stale_bugs)
+    manifest["rescored"] |= {"from": str(source), "source_dirty": unsaved}
+    # What this command wrote is no input, wherever --out put it.
+    end = await asyncio.to_thread(provenance, exclude=[out])
+    manifest["rescored"] |= settled(origin, end)
+    write_json(out / "manifest.json", manifest)
+    render_report(out)
+
+
+async def scored(source, out, tasks, catalog, factory, stale_bugs):
+    """Score the run in `source` and write every file but the manifest and report."""
+    manifest = read_run(source)[0]
+    stale = stale_switches(manifest, catalog, stale_bugs)
     definitions = {t.id: t for t in tasks}
     manifest, records, bases, samples, references = await restore_run(source, tasks, factory)
     manifest["tasks"] = {name: task_hash(definitions[name]) for name in manifest["tasks"]}
-    manifest["catalog"] = fingerprint
+    manifest["catalog"] = catalog.fingerprint
     now = datetime.now(UTC)
     # A rescored run gets its own id so labels confirmed on the source are not reused unseen.
-    manifest["rescored"] = {
-        "from": str(source),
-        "from_id": manifest["id"],
-        "at": now.isoformat(),
-    }
+    manifest["rescored"] = {"from_id": manifest["id"], "at": now.isoformat()}
     manifest["scorer_version"] = SCORER_VERSION
     manifest["id"] = now.strftime("%Y%m%dT%H%M%S.%fZ")
     manifest["stale_bugs"] = sorted({*manifest.get("stale_bugs", []), *stale})
-    # Notes only explain switches; show the current wording.
-    catalog = load_catalog()
     # Definitions the reused detections stay valid under, for the next rescore.
     manifest["catalog_definitions"] = definitions_of(catalog)
+    # Notes only explain switches; show the current wording.
     manifest["notes"] = {
         b: catalog[b].note for b in manifest["bugs"] if b in catalog and catalog[b].note
     }
@@ -198,6 +225,4 @@ async def rescore(source, out, tasks, factory=None, stale_bugs=False, origin=Non
     write_lines(out / "samples.jsonl", samples)
     if references:
         write_lines(out / "reference.jsonl", references)
-    manifest["rescored"] |= settled(origin, await asyncio.to_thread(provenance))
-    write_json(out / "manifest.json", manifest)
-    render_report(out)
+    return manifest

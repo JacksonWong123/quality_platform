@@ -18,7 +18,7 @@ from qp.eval.attribution import (
     tool_sequence,
 )
 from qp.eval.catalog import definitions_of, scope, verify_catalog
-from qp.eval.executions import RunRecord, catalog_hash
+from qp.eval.executions import RunRecord
 from qp.eval.facts import execution_facts
 from qp.eval.generators import (
     EvaluationAborted,
@@ -27,7 +27,13 @@ from qp.eval.generators import (
     account_error,
 )
 from qp.eval.match import assess
-from qp.eval.metrics import draft_metrics, matrix, split_detections, unrepeatable
+from qp.eval.metrics import (
+    draft_metrics,
+    matrix,
+    placeholder_checks,
+    split_detections,
+    unrepeatable,
+)
 from qp.eval.results import (
     SCHEMA_VERSION,
     SCORER_VERSION,
@@ -218,6 +224,7 @@ def analyze(sample, baseline):
         "recheck_errors": sample.recheck_errors,
         "broken": broken,
         "metrics": draft_metrics(ids, sample.clean, ordinary, matches, sample.unstable),
+        "placeholder_checks": placeholder_checks(drafts, facts, executed, matches),
     }
     row["issues"] = issues_for(row, sample.task)
     return row
@@ -240,7 +247,7 @@ async def batch(items, action, concurrency):
 
 def task_hash(task):
     sha = hashlib.sha256(task._source_bytes or task.model_dump_json(exclude={"seed"}).encode())
-    sha.update(task.seed.read_bytes())
+    sha.update(task.seed_bytes)
     return sha.hexdigest()
 
 
@@ -344,9 +351,10 @@ async def evaluate(
         "id": run_id,
         "model": model,
         "repeat": repeat,
-        **settled(origin, await asyncio.to_thread(provenance)),
+        # What this run wrote is no input, wherever --out put it.
+        **settled(origin, await asyncio.to_thread(provenance, exclude=[out])),
         "scorer_version": SCORER_VERSION,
-        "catalog": catalog_hash(),
+        "catalog": catalog.fingerprint,
         "catalog_definitions": definitions_of(catalog),
         "tasks": {t.id: task_hash(t) for t in tasks},
         "bugs": bugs,

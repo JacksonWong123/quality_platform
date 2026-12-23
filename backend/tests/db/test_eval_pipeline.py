@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from qp.eval.catalog import Bug
+from qp.eval.catalog import Bug, Catalog, load_catalog
 from qp.eval.generators import ModelGenerator
 from qp.eval.pipeline import evaluate
 from qp.eval.results import read_run
@@ -112,6 +112,9 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
     )
     out = tmp_path / "results"
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        catalog = Catalog({bug.name: bug})
+        # Recorded as the current catalog's, so the rescore below can reuse detections.
+        catalog.fingerprint = load_catalog().fingerprint
         await evaluate(
             factory=session_factory,
             controller=sut,
@@ -120,7 +123,7 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
             generator=ModelGenerator(model),
             model="function",
             tasks=[task],
-            catalog={bug.name: bug},
+            catalog=catalog,
             bugs=[bug.name],
             unavailable=[],
             repeat=1,
@@ -171,6 +174,8 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
         updated, rows, bases = read_run(new)
         assert bases == baseline
         assert updated["rescored"]["from"] == str(out)
+        # The source here is no committed result, so the rescore cannot be reproduced.
+        assert updated["rescored"]["source_dirty"] is True
         # A rescored run is labelled apart from its source.
         assert updated["rescored"]["from_id"] == manifest["id"] != updated["id"]
         # The model run checks its reference corpus, which no longer hits the changed point.

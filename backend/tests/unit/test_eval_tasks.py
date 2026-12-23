@@ -120,3 +120,39 @@ def test_status_only_in_after():
             expect={"status": 200},
             request={**request, "status": 200},
         )
+
+
+def test_a_task_reads_its_file_and_seed_once(tmp_path):
+    from qp.eval.pipeline import task_hash
+    from qp.eval.tasks import ROOT, load_tasks
+
+    original = next(t for t in load_tasks(ROOT / "evals/tasks") if t.id == "order-remark")
+    source = original._source_bytes.decode()
+    seed_line = next(line for line in source.splitlines() if line.startswith("seed:"))
+    (tmp_path / "tasks").mkdir()
+    task_file = tmp_path / "tasks/order-remark.yaml"
+    task_file.write_text(source.replace(seed_line, "seed: ../seed.yaml"))
+    seed_file = tmp_path / "seed.yaml"
+    seed_file.write_bytes(original.seed.read_bytes())
+    [task] = load_tasks(tmp_path / "tasks")
+    digest, titles = task_hash(task), [c.title for c in task.seed_cases()]
+    # Edits after loading, even ones reverted before the run ends, reach neither the
+    # cases every repeat starts from nor the hash the manifest records.
+    seed_file.write_text("module: order\ncases: []\n")
+    task_file.write_text("id: changed\n")
+    assert [c.title for c in task.seed_cases()] == titles
+    assert task_hash(task) == digest
+
+
+def test_the_catalog_fingerprint_is_of_the_bytes_it_was_parsed_from(tmp_path):
+    import hashlib
+
+    from qp.eval.catalog import load_catalog
+    from qp.eval.tasks import ROOT
+
+    path = tmp_path / "bugs.yaml"
+    path.write_bytes((ROOT / "evals/bugs.yaml").read_bytes())
+    catalog = load_catalog(path)
+    assert catalog.fingerprint == hashlib.sha256(path.read_bytes()).hexdigest()
+    path.write_text("[]\n")
+    assert catalog.fingerprint != hashlib.sha256(path.read_bytes()).hexdigest()

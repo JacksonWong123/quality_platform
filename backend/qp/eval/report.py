@@ -31,6 +31,15 @@ def ratio(count, total):
     return f"{count}/{total} ({count / total:.1%})" if total else "—"
 
 
+def placeholder_text(checks):
+    if not checks["verified"] and not checks["failed"]:
+        return "本轮未触发"
+    text = f"已验证 {len(checks['verified'])} 条"
+    if checks["failed"]:
+        text += f"；未通过 {len(checks['failed'])} 条，需核对：" + "、".join(checks["failed"])
+    return text
+
+
 def trust_section(result):
     audit = (
         "参考答案运行，不需要抽查"
@@ -69,9 +78,13 @@ def trust_section(result):
         + " |",
         f"| 匹配器抽查 | {audit} |",
         f"| 已确认的非模型条目 | {result['non_model']} |",
+        f"| 占位符断言（模型草稿） | {placeholder_text(result['placeholders'])} |",
         "",
         f"「{USABLE}」要求：框架原因的生成失败为 0，未判定的点不超过 {UNKNOWN_LIMIT} 个，"
-        f"参考答案自检通过，匹配器抽查由人工完成（模型运行至少 {AUDIT_SIZE} 条）。",
+        f"参考答案自检通过，匹配器抽查由人工完成（模型运行至少 {AUDIT_SIZE} 条）。"
+        "占位符断言一行只作记录：请求和 json_eq 都用了占位符的草稿，执行记录保存了渲染值"
+        "并判为命中算已验证；执行了、匹配到覆盖点却没有命中或没保存渲染值的算未通过，"
+        "要人工核对是模型写错还是评分链路有误。",
     ]
     return lines
 

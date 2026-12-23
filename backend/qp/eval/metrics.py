@@ -1,4 +1,7 @@
+import json
 from collections import Counter, defaultdict
+
+from qp.engine.render import GENERATED
 
 
 def unrepeatable(clean, recheck):
@@ -134,12 +137,69 @@ def trust(manifest, samples, labels):
     # Who audited is declared when the audit is recorded; names are not guessed at.
     if audits and not all(a.get("kind") == "human" and a.get("by") for a in audits.values()):
         reasons.append("抽查不是人工独立完成（抽查人：" + "、".join(auditors) + "）")
-    if manifest.get("dirty") or (manifest.get("rescored") or {}).get("dirty"):
+    rescored = manifest.get("rescored") or {}
+    if manifest.get("dirty") or rescored.get("dirty"):
         reasons.append("运行或重评分时工作区有未提交改动，记录的提交无法复现")
+    if rescored.get("source_dirty"):
+        reasons.append("重评分读取的来源结果与提交中的不一致或未提交，记录的提交无法复现")
     pending = len(audits) < result["audit_required"]
+    # Shown beside the checks; a model that never wrote such a draft is no fault of the run.
+    result["placeholders"] = placeholder_summary(samples)
     result["reasons"] = reasons
     result["verdict"] = UNUSABLE if reasons else PENDING if pending else USABLE
     return result
+
+
+def uses_generated(value):
+    return bool(GENERATED.search(json.dumps(value, ensure_ascii=False, default=str)))
+
+
+def placeholder_checks(drafts, facts, executed, matches):
+    """Drafts whose request and json_eq expectation both use a generated string, with
+    whether the engine's rendering of the expectation reached the matcher.
+
+    `rendered` says the execution record kept the expectation with no placeholder left;
+    `results` are the draft's outcomes on task points.
+    """
+    rows = []
+    for draft in drafts:
+        case = draft.case
+        expectations = [
+            a for a in case.assertions if a.type == "json_eq" and uses_generated(a.expected)
+        ]
+        if not expectations or not uses_generated([case.path, case.query, case.headers, case.body]):
+            continue
+        kept = (facts.get(draft.key) and facts[draft.key].assertions) or None
+        rendered = kept is not None and not uses_generated(
+            [getattr(a, "expected", None) for a in kept]
+        )
+        results = {
+            m["result"]
+            for m in matches
+            if m["draft"] == draft.key and m["point"] and m["result"] != "duplicate"
+        }
+        rows.append(
+            {
+                "draft": draft.key,
+                "executed": draft.key in executed,
+                "rendered": rendered,
+                "results": sorted(results),
+            }
+        )
+    return rows
+
+
+def placeholder_summary(samples):
+    """Verified: executed, rendered and a hit. Failed: executed and matched a point, but the
+    rendering was not kept or no hit came of it; a person checks which side was wrong."""
+    verified, failed = [], []
+    for sample in samples:
+        for check in sample.get("placeholder_checks", []):
+            if not check["executed"] or not check["results"]:
+                continue
+            ok = check["rendered"] and "hit" in check["results"]
+            (verified if ok else failed).append(f"{sample['id']}/{check['draft']}")
+    return {"verified": verified, "failed": failed}
 
 
 def credited(sample, bug, seeded):

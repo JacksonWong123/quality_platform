@@ -1,6 +1,6 @@
 import pytest
 
-from qp.eval.catalog import Bug, scope, verify_catalog
+from qp.eval.catalog import Bug, Catalog, scope, verify_catalog
 from qp.eval.tasks import check_tasks
 
 
@@ -12,6 +12,13 @@ def bug(**extra):
         source="t",
         **extra,
     )
+
+
+def current(entries):
+    """The catalog loaded now, under the fingerprint "new"."""
+    catalog = Catalog(entries)
+    catalog.fingerprint = "new"
+    return catalog
 
 
 def test_scope_covers_affected_and_observed_endpoints():
@@ -57,15 +64,13 @@ def test_stale_switches_refuse_unless_accepted(monkeypatch):
 
     old = {"a": bug(), "b": bug()}
     monkeypatch.setattr(rescore, "catalog_at", lambda sha, digest: old)
-    monkeypatch.setattr(
-        rescore, "load_catalog", lambda: {"a": bug(note="n"), "b": bug(implemented=False)}
-    )
+    now = current({"a": bug(note="n"), "b": bug(implemented=False)})
     manifest = {"catalog": "old", "git_sha": "sha", "bugs": ["a", "b"]}
-    assert rescore.stale_switches(dict(manifest, catalog="new"), "new", False) == []
+    assert rescore.stale_switches(dict(manifest, catalog="new"), now, False) == []
     with pytest.raises(ValueError, match="--stale-bugs"):
-        rescore.stale_switches(manifest, "new", False)
-    assert rescore.stale_switches(manifest, "new", True) == ["b"]
-    assert rescore.stale_switches(dict(manifest, bugs=["a"]), "new", False) == []
+        rescore.stale_switches(manifest, now, False)
+    assert rescore.stale_switches(manifest, now, True) == ["b"]
+    assert rescore.stale_switches(dict(manifest, bugs=["a"]), now, False) == []
 
 
 def test_stale_switches_prefer_recorded_definitions(monkeypatch):
@@ -76,14 +81,14 @@ def test_stale_switches_prefer_recorded_definitions(monkeypatch):
 
     monkeypatch.setattr(rescore, "catalog_at", no_git)
     # A switch removed from the catalog is stale and has no note to look up.
-    monkeypatch.setattr(rescore, "load_catalog", lambda: {"a": bug()})
+    now = current({"a": bug()})
     manifest = {
         "catalog": "old",
         "git_sha": "sha",
         "bugs": ["a", "gone"],
         "catalog_definitions": {"a": bug().model_dump(), "gone": bug().model_dump()},
     }
-    assert rescore.stale_switches(manifest, "new", True) == ["gone"]
+    assert rescore.stale_switches(manifest, now, True) == ["gone"]
 
 
 def test_legacy_rescores_fall_back_to_the_rescoring_commit(monkeypatch):
@@ -98,14 +103,14 @@ def test_legacy_rescores_fall_back_to_the_rescoring_commit(monkeypatch):
         return {"a": bug()}
 
     monkeypatch.setattr(rescore, "catalog_at", catalog_at)
-    monkeypatch.setattr(rescore, "load_catalog", lambda: {"a": bug(implemented=False)})
+    now = current({"a": bug(implemented=False)})
     manifest = {
         "catalog": "old",
         "git_sha": "original",
         "bugs": ["a"],
         "rescored": {"git_sha": "rescored"},
     }
-    assert rescore.stale_switches(manifest, "new", True) == ["a"]
+    assert rescore.stale_switches(manifest, now, True) == ["a"]
     assert seen == ["rescored"]
 
 
@@ -120,11 +125,11 @@ def test_legacy_fallback_survives_a_missing_commit(monkeypatch):
         return {"a": bug()}
 
     monkeypatch.setattr(rescore, "catalog_at", catalog_at)
-    monkeypatch.setattr(rescore, "load_catalog", lambda: {"a": bug(implemented=False)})
+    now = current({"a": bug(implemented=False)})
     manifest = {
         "catalog": "old",
         "git_sha": "original",
         "bugs": ["a"],
         "rescored": {"git_sha": "rescored"},
     }
-    assert rescore.stale_switches(manifest, "new", True) == ["a"]
+    assert rescore.stale_switches(manifest, now, True) == ["a"]
