@@ -15,6 +15,7 @@ from qp.eval.compare import compare
 from qp.eval.generators import ModelGenerator, ReferenceGenerator
 from qp.eval.pipeline import evaluate
 from qp.eval.report import audit, render_report, review
+from qp.eval.results import provenance
 from qp.eval.sut import ComposeSut, ExternalSut
 from qp.eval.tasks import ROOT, TASKS, check_tasks, load_tasks
 from qp.eval.workspace import evaluation_lock, prepare_database
@@ -52,6 +53,8 @@ def selection(raw, available):
 
 
 async def run_eval(tasks, only, repeat, model, bugs, concurrency, sut, base_url, out, fresh):
+    # Taken before any input is read, so a change made while loading still counts.
+    origin = await asyncio.to_thread(provenance)
     definitions, catalog = checked(tasks)
     if only:
         selected = selection(only, [t.id for t in definitions])
@@ -89,6 +92,7 @@ async def run_eval(tasks, only, repeat, model, bugs, concurrency, sut, base_url,
                     repeat=repeat,
                     concurrency=concurrency,
                     out=out,
+                    origin=origin,
                 )
     finally:
         await engine.dispose()
@@ -162,8 +166,9 @@ def rescore_command(
 ):
     from qp.eval.rescore import rescore
 
+    origin = provenance()
     definitions, _ = invoke(checked, tasks)
-    invoke(asyncio.run, rescore(directory, out, definitions, stale_bugs=stale_bugs))
+    invoke(asyncio.run, rescore(directory, out, definitions, stale_bugs=stale_bugs, origin=origin))
     typer.echo(str(out / "report.md"))
 
 

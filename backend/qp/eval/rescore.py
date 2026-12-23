@@ -16,8 +16,7 @@ from qp.eval.facts import execution_facts
 from qp.eval.metrics import matrix
 from qp.eval.pipeline import CLEAN, RECHECK, Sample, analyze, reference_failures, task_hash
 from qp.eval.report import render_report
-from qp.eval.results import SCORER_VERSION, dirty_worktree, read_run, write_json, write_lines
-from qp.eval.tasks import ROOT
+from qp.eval.results import SCORER_VERSION, provenance, read_run, settled, write_json, write_lines
 from qp.eval.workspace import Workspace
 
 
@@ -129,7 +128,8 @@ def legacy_catalog(manifest, recorded):
     for sha in filter(None, shas):
         try:
             return catalog_at(sha, recorded)
-        except ValueError as exc:
+        except (ValueError, subprocess.CalledProcessError) as exc:
+            # A hash mismatch, or a commit this clone does not have: try the next one.
             error = exc
     raise error
 
@@ -154,7 +154,9 @@ def stale_switches(manifest, fingerprint, allow):
     return stale
 
 
-async def rescore(source, out, tasks, factory=None, stale_bugs=False):
+async def rescore(source, out, tasks, factory=None, stale_bugs=False, origin=None):
+    """`origin` is the provenance taken when the caller loaded the task definitions."""
+    origin = origin or await asyncio.to_thread(provenance)
     manifest = read_run(source)[0]
     fingerprint = catalog_hash()
     stale = stale_switches(manifest, fingerprint, stale_bugs)
@@ -169,13 +171,7 @@ async def rescore(source, out, tasks, factory=None, stale_bugs=False):
     manifest["rescored"] = {
         "from": str(source),
         "from_id": manifest["id"],
-        "git_sha": (
-            await asyncio.to_thread(
-                subprocess.check_output, ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
-            )
-        ).strip(),
         "at": now.isoformat(),
-        "dirty": await asyncio.to_thread(dirty_worktree),
     }
     manifest["scorer_version"] = SCORER_VERSION
     manifest["id"] = now.strftime("%Y%m%dT%H%M%S.%fZ")
@@ -202,5 +198,6 @@ async def rescore(source, out, tasks, factory=None, stale_bugs=False):
     write_lines(out / "samples.jsonl", samples)
     if references:
         write_lines(out / "reference.jsonl", references)
+    manifest["rescored"] |= settled(origin, await asyncio.to_thread(provenance))
     write_json(out / "manifest.json", manifest)
     render_report(out)

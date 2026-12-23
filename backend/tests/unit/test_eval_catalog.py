@@ -107,3 +107,24 @@ def test_legacy_rescores_fall_back_to_the_rescoring_commit(monkeypatch):
     }
     assert rescore.stale_switches(manifest, "new", True) == ["a"]
     assert seen == ["rescored"]
+
+
+def test_legacy_fallback_survives_a_missing_commit(monkeypatch):
+    import subprocess
+
+    import qp.eval.rescore as rescore
+
+    def catalog_at(sha, digest):
+        if sha == "rescored":
+            raise subprocess.CalledProcessError(128, ["git", "show"])
+        return {"a": bug()}
+
+    monkeypatch.setattr(rescore, "catalog_at", catalog_at)
+    monkeypatch.setattr(rescore, "load_catalog", lambda: {"a": bug(implemented=False)})
+    manifest = {
+        "catalog": "old",
+        "git_sha": "original",
+        "bugs": ["a"],
+        "rescored": {"git_sha": "rescored"},
+    }
+    assert rescore.stale_switches(manifest, "new", True) == ["a"]

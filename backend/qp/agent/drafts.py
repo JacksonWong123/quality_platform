@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from qp.db.models import Case, Endpoint, Module
 from qp.engine.models import CaseSpec, Model
-from qp.engine.render import GENERATED, LIMITS, PLACEHOLDER, RESERVED, placeholders
+from qp.engine.render import GENERATED, LIMITS, PLACEHOLDER, malformed_generated, placeholders
 
 
 class CaseDraft(Model):
@@ -137,8 +137,8 @@ def long_literal_errors(draft_set: DraftSet):
                         f"{path} 含 {length} 个手写字符，"
                         "请改用 {{text:N}} 或 {{email:N}} 生成恰好 N 个字符"
                     )
-                for token in RESERVED.findall(text):
-                    if not GENERATED.fullmatch(token):
+                for token in malformed_generated(text):
+                    if token:
                         errors.append(
                             f"{path} 的 {token} 写法不对，应为 {{{{text:N}}}} 或 {{{{email:N}}}}，"
                             "N 为正整数"

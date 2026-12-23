@@ -75,3 +75,11 @@ def test_generated_strings_are_not_variables():
     assert placeholders({"a": "{{text:200}}", "b": "{{email:254}}", "c": "{{run_id}}"}) == {
         "run_id"
     }
+
+
+@pytest.mark.parametrize("text", ["{{text:32}", "x{{email:254", "{{ text :3}} {{text:2"])
+def test_unclosed_generated_strings_are_never_sent(text):
+    from qp.engine.render import malformed_generated
+
+    assert malformed_generated(text)
+    assert render(text, {"run_id": "r"})[1]

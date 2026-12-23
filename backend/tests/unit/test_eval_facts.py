@@ -134,12 +134,15 @@ def test_a_skipped_case_keeps_the_request_the_engine_rendered():
         path="/orders",
         headers={"X": "{{missing}}"},
         body={"remark": "{{text:3}}"},
+        query={"q": "{{text:2}}"},
     )
     rendered = {
         "url": "http://sut/orders",
         "headers": {"X": "{{missing}}"},
         "body": {"remark": "aaa"},
+        "query": {"q": "aa"},
     }
     fact = History().observe(case, rendered, None)
+    assert fact.query == {"q": "aa"}
     assert fact.body == {"remark": "aaa"} and not fact.observed
     assert History().observe(case, None, None).body == {"remark": "{{text:3}}"}

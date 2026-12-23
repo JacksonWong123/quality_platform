@@ -117,6 +117,8 @@ def trust(manifest, samples, labels):
         "audit_exempt": exempt,
         "audit_required": 0 if exempt else AUDIT_SIZE,
         "agree": sum(a["agree"] for a in audits.values()),
+        # Audits by assistants are shown but never count towards the human audit.
+        "agent_audited": len(labels.get("agent_audit", {})),
         "auditors": auditors,
         "non_model": sum(OWNERS[category_name(c["category"])] == "非模型" for c in confirmed),
     }

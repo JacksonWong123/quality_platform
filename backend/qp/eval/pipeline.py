@@ -1,6 +1,5 @@
 import asyncio
 import hashlib
-import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from time import perf_counter
@@ -29,9 +28,15 @@ from qp.eval.generators import (
 )
 from qp.eval.match import assess
 from qp.eval.metrics import draft_metrics, matrix, split_detections, unrepeatable
-from qp.eval.results import SCHEMA_VERSION, SCORER_VERSION, dirty_worktree, write_json, write_lines
+from qp.eval.results import (
+    SCHEMA_VERSION,
+    SCORER_VERSION,
+    provenance,
+    settled,
+    write_json,
+    write_lines,
+)
 from qp.eval.sut import ComposeSut, reset_database
-from qp.eval.tasks import ROOT
 from qp.eval.workspace import Workspace, create_workspace
 
 USAGE = TypeAdapter(RunUsage)
@@ -254,12 +259,12 @@ async def evaluate(
     repeat,
     concurrency,
     out,
+    origin=None,
 ):
+    """`origin` is the provenance taken when the caller loaded tasks and catalog."""
     from qp.eval.report import render_report
 
-    revision = await asyncio.to_thread(
-        subprocess.run, ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
-    )
+    origin = origin or await asyncio.to_thread(provenance)
     started = perf_counter()
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     out.mkdir(parents=True, exist_ok=True)
@@ -339,9 +344,8 @@ async def evaluate(
         "id": run_id,
         "model": model,
         "repeat": repeat,
-        "git_sha": revision.stdout.strip(),
+        **settled(origin, await asyncio.to_thread(provenance)),
         "scorer_version": SCORER_VERSION,
-        "dirty": await asyncio.to_thread(dirty_worktree),
         "catalog": catalog_hash(),
         "catalog_definitions": definitions_of(catalog),
         "tasks": {t.id: task_hash(t) for t in tasks},

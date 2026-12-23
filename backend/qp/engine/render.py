@@ -4,10 +4,23 @@ import re
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]\w*)\s*\}\}")
 # Exact-length generated strings: {{text:N}} and {{email:N}}, expanded at render time.
 GENERATED = re.compile(r"\{\{\s*(text|email)\s*:\s*(\d+)\s*\}\}")
-# Anything written in the generated-string syntax, valid or not; invalid forms are never sent.
-RESERVED = re.compile(r"\{\{\s*(?:text|email)\s*:[^}]*\}\}")
+# The start of a generated string; whatever follows it must parse as GENERATED.
+GENERATED_START = re.compile(r"\{\{\s*(?:text|email)\s*:")
 # An email needs 18 characters to hold the whole 12-character run id: id + "@" + "a.org".
 LIMITS = {"text": (1, 10000), "email": (18, 320)}
+
+
+def malformed_generated(text):
+    """Generated-string placeholders that do not parse, e.g. {{text:-1}} or an unclosed
+    {{text:32}; the generator and the engine both refuse them rather than send them."""
+    bad = []
+    for start in GENERATED_START.finditer(text):
+        if GENERATED.match(text, start.start()):
+            continue
+        close = text.find("}", start.start())
+        end = len(text) if close < 0 else close + 1 + (text[close + 1 : close + 2] == "}")
+        bad.append(text[start.start() : end])
+    return bad
 
 
 def stringify(value):
@@ -71,10 +84,9 @@ def render(value, variables: dict):
         if isinstance(node, str):
             if match := PLACEHOLDER.fullmatch(node):
                 return lookup(match)
+            for malformed in malformed_generated(node):
+                missing.add(re.sub(r"\s+", "", malformed.strip("{}")))
             node = GENERATED.sub(expand, node)
-            for malformed in RESERVED.findall(node):
-                if not GENERATED.fullmatch(malformed):
-                    missing.add(re.sub(r"\s+", "", malformed.strip("{}")))
             return PLACEHOLDER.sub(lambda match: stringify(lookup(match)), node)
         return node
 

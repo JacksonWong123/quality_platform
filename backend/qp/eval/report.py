@@ -38,6 +38,10 @@ def trust_section(result):
         else f"{result['audited']}/{result['audit_required']} 条，一致率 "
         f"{ratio(result['agree'], result['audited'])}，抽查人 "
         + ("、".join(result["auditors"]) or "—")
+    ) + (
+        f"；另有 AI 助手抽查 {result['agent_audited']} 条，不计入"
+        if result["agent_audited"]
+        else ""
     )
     failures = result["reference_failures"]
     stale = result["stale_references"]
@@ -290,7 +294,9 @@ def audit(directory, n, seed, by, kind, labels_path=LABELS, ask=input, show=prin
     by, kind = auditor(by, kind)
     manifest, samples, _ = read_current(directory)
     run_id = manifest["id"]
-    existing = read_labels(labels_path, run_id).get("audit", {})
+    # An assistant's audit is kept apart, so a person can still audit the same rows.
+    group = "audit" if kind == "human" else "agent_audit"
+    existing = read_labels(labels_path, run_id).get(group, {})
     candidates = [
         (s, m, f"{s['id']}/{m['draft']}/{m['point'] or '-'}/{m['result']}")
         for s in samples
@@ -310,5 +316,5 @@ def audit(directory, n, seed, by, kind, labels_path=LABELS, ask=input, show=prin
         value = {"agree": answer == "y", "note": ask("备注 "), "by": by, "kind": kind}
         if answer == "n":
             value["category"] = "评测规则误判"
-        save_label(labels_path, run_id, "audit", key, value)
+        save_label(labels_path, run_id, group, key, value)
     render_report(directory, labels_path)

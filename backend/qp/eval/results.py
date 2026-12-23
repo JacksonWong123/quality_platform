@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import json
 import os
@@ -31,38 +32,84 @@ def read_run(directory):
 SCHEMA_VERSION = 2
 # Bump when a change to the scoring code can change any score; tests pin the code's
 # fingerprint so that every change to it forces that decision.
-SCORER_VERSION = 1
-SCORING_CODE = (
-    "attribution.py",
-    "facts.py",
-    "match.py",
-    "metrics.py",
-    "pipeline.py",
-    "rescore.py",
-    "tasks.py",
+SCORER_VERSION = 2
+PACKAGE = Path(__file__).resolve().parents[1]
+REPO = PACKAGE.parents[1]
+# Modules that decide scores; everything in qp they import counts as scoring code too.
+SCORING_ROOTS = (
+    "eval/attribution",
+    "eval/catalog",
+    "eval/facts",
+    "eval/match",
+    "eval/metrics",
+    "eval/tasks",
 )
+# Orchestration that also shapes result rows, fingerprinted without following its imports.
+SCORING_SHELLS = ("eval/pipeline", "eval/rescore")
+# Written by runs and reviews, never read when scoring.
+OUTPUTS = ("evals/baselines", "evals/labels.yaml", "docs")
 
 
-SCORING_INPUTS = ("backend", "sut", "evals/tasks", "evals/seeds", "evals/bugs.yaml")
+def module_file(name):
+    path = PACKAGE.joinpath(*name.split(".")[1:])
+    for candidate in (path.with_suffix(".py"), path / "__init__.py"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def qp_imports(path):
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {a.name for a in node.names if a.name.startswith("qp.")}
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("qp"):
+            found.add(node.module)
+            found |= {f"{node.module}.{a.name}" for a in node.names}
+    return {f for name in found if (f := module_file(name))}
+
+
+def scoring_files():
+    pending = [PACKAGE / f"{name}.py" for name in SCORING_ROOTS]
+    seen = set()
+    while pending:
+        path = pending.pop()
+        if path not in seen:
+            seen.add(path)
+            pending.extend(qp_imports(path))
+    return sorted(seen | {PACKAGE / f"{name}.py" for name in SCORING_SHELLS})
 
 
 def scorer_fingerprint():
     digest = hashlib.sha256()
-    for name in SCORING_CODE:
-        digest.update(name.encode() + b"\0" + (Path(__file__).parent / name).read_bytes())
+    for path in scoring_files():
+        digest.update(path.relative_to(PACKAGE).as_posix().encode() + b"\0" + path.read_bytes())
     return digest.hexdigest()
 
 
-def dirty_worktree():
-    """Whether the inputs of scoring differ from HEAD, so the recorded commit cannot reproduce
-    a run. Baselines and labels are outputs and do not count."""
+def dirty_worktree(root=REPO):
+    """Whether anything a run could read differs from HEAD, untracked files included, so the
+    recorded commit cannot reproduce it. Outputs and ignored files do not count."""
+    excluded = [f":(exclude){path}" for path in OUTPUTS]
     status = subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=no", "--", *SCORING_INPUTS],
-        cwd=Path(__file__).resolve().parents[3],
+        ["git", "status", "--porcelain", "--untracked-files=all", "--", ".", *excluded],
+        cwd=root,
         capture_output=True,
         text=True,
     )
     return status.returncode != 0 or bool(status.stdout.strip())
+
+
+def provenance(root=REPO):
+    sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True
+    ).stdout.strip()
+    return {"git_sha": sha, "dirty": dirty_worktree(root)}
+
+
+def settled(start, end):
+    """Provenance taken when inputs were loaded, made dirty if it changed before the end."""
+    return {"git_sha": start["git_sha"], "dirty": start["dirty"] or end != start}
 
 
 def read_current(directory):

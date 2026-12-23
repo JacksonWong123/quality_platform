@@ -36,9 +36,14 @@ def sample_row(hit, repeat=1, task="t", state="valid", rows=1):
         "hits": ["p"] if hit else [],
         "outcomes": {"p": {"outcome": "hit" if hit else "insufficient", "detail": None}},
         "matches": [
-            {"draft": "d", "point": "p", "result": "hit" if hit else "weak", "basis": "minimum=1"}
-        ]
-        * rows,
+            {
+                "draft": "d" if i == 0 else f"d{i}",
+                "point": "p",
+                "result": "hit" if hit else "weak",
+                "basis": "minimum=1",
+            }
+            for i in range(rows)
+        ],
     }
 
 
@@ -50,7 +55,13 @@ def result_dir(path, hit, model="reference", repeats=(1,), tasks=None, rows=1):
     for row in samples:
         write_json(
             path / row["trace"],
-            {"drafts": {"drafts": [{"key": "d", "case": {"title": "check"}}]}},
+            {
+                "drafts": {
+                    "drafts": [
+                        {"key": m["draft"], "case": {"title": "check"}} for m in row["matches"]
+                    ]
+                }
+            },
         )
     write_json(
         path / "manifest.json",
@@ -255,3 +266,23 @@ def test_compare_does_not_pair_different_repeat_counts(tmp_path):
     text = compare(a, b, tmp_path / "labels.yaml")
     assert "上升" not in text
     assert "重复次数不同、未比较 1 个：t/p 1/1 → 3/3" in text
+
+
+def test_agent_audits_are_kept_apart_from_human_ones(tmp_path):
+    run = result_dir(tmp_path / "run", True, model="model", rows=20)
+    labels = tmp_path / "labels.yaml"
+    audit(run, 1, 0, "Claude", "agent", labels, lambda q: "y" if "同意" in q else "")
+    asked = []
+
+    def ask(question):
+        asked.append(question)
+        return "y" if "同意" in question else ""
+
+    # The same seed asks the human about the row the assistant already saw.
+    audit(run, 20, 0, "张三", "human", labels, ask)
+    assert sum("同意" in q for q in asked) == 20
+    stored = read_labels(labels, "run")
+    assert len(stored["audit"]) == 20 and len(stored["agent_audit"]) == 1
+    report = (run / "report.md").read_text()
+    assert "**结论：可用于对比**" in report
+    assert "另有 AI 助手抽查 1 条，不计入" in report
