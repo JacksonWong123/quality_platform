@@ -1,5 +1,5 @@
 from qp.eval.catalog import load_catalog
-from qp.eval.tasks import TASKS, check_tasks, load_tasks
+from qp.eval.tasks import ROOT, TASKS, check_tasks, load_tasks
 
 
 def test_all_reference_tasks():
@@ -124,3 +124,16 @@ def test_open_task_samples_every_dimension():
     assert len(fields) == 6
     # Switches the seed already detects would credit nothing to the drafts.
     assert not {"list_leak", "patch_not_saved", "cancelled_undeletable"} & set(opened.bugs)
+
+
+def test_holdout_tasks_are_kept_apart():
+    holdout = load_tasks(ROOT / "evals/holdout")
+    catalog = load_catalog()
+    check_tasks(holdout, catalog)
+    assert len(holdout) == 5
+    kinds = [p.kind for t in holdout for p in t.points]
+    assert [kinds.count(k) for k in ("implied", "documented", "unspecified")] == [5, 3, 1]
+    # Each aims at one switch of its own, so the main tasks give nothing away about them.
+    switches = [bug for t in holdout for bug in t.bugs]
+    assert len(switches) == len(set(switches)) == 5
+    assert not set(switches) & {bug for t in load_tasks(TASKS) for bug in t.bugs}

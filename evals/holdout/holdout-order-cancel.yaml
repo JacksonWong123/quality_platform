@@ -1,0 +1,93 @@
+id: holdout-order-cancel
+module: order
+seed: ../seeds/order-lite.yaml
+instruction: 补测取消订单
+points:
+  - id: listed-after-cancel
+    kind: implied
+    request:
+      method: GET
+      path: /orders
+      auth: valid
+      after:
+        method: PATCH
+        path: /orders/{id}
+        body:
+          status: cancelled
+        owner: self
+    basis: 列表返回当前账号的全部订单，取消的订单仍在其中
+    expect:
+      status: 200
+      json:
+        data.total: {$owned_total: true}
+  - id: cancelled-quantity
+    kind: unspecified
+    request:
+      method: PATCH
+      path: /orders/{id}
+      body:
+        quantity: {$type: integer, $gt: 0, $lt: 100}
+      auth: valid
+      owner: self
+      order_status: cancelled
+    basis: 确认已取消的订单能否修改 quantity
+covered: []
+bugs:
+  - list_hides_cancelled
+reference:
+  - key: cancel
+    action: create
+    insert_after: '@title:查询订单'
+    coverage: 取消订单
+    basis: 准备 cancelled 状态
+    case:
+      title: 取消订单
+      method: PATCH
+      path: /orders/{id}
+      path_params:
+        id: '{{order_id}}'
+      headers:
+        Authorization: Bearer {{token}}
+      body:
+        status: cancelled
+      assertions:
+        - type: status_eq
+          expected: 200
+    is_prerequisite: true
+  - key: listed-after-cancel
+    action: create
+    insert_after: cancel
+    coverage: 列表仍包含已取消的订单
+    basis: 列表返回当前账号的全部订单，取消的订单仍在其中
+    case:
+      title: 列表仍包含已取消的订单
+      method: GET
+      path: /orders
+      headers:
+        Authorization: Bearer {{token}}
+      assertions:
+        - type: status_eq
+          expected: 200
+        - type: json_eq
+          path: data.total
+          expected: 1
+        - type: json_eq
+          path: data.items[0].id
+          expected: '{{order_id}}'
+  - key: cancelled-quantity
+    action: create
+    insert_after: listed-after-cancel
+    coverage: 确认已取消的订单能否修改 quantity
+    basis: 确认已取消的订单能否修改 quantity
+    case:
+      title: 确认已取消的订单能否修改 quantity
+      method: PATCH
+      path: /orders/{id}
+      path_params:
+        id: '{{order_id}}'
+      headers:
+        Authorization: Bearer {{token}}
+      body:
+        quantity: 2
+    needs_confirmation: true
+    confirmation_note: OpenAPI 没有说明已取消的订单能否修改，确认后再断言状态码
