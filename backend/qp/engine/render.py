@@ -4,6 +4,8 @@ import re
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]\w*)\s*\}\}")
 # Exact-length generated strings: {{text:N}} and {{email:N}}, expanded at render time.
 GENERATED = re.compile(r"\{\{\s*(text|email)\s*:\s*(\d+)\s*\}\}")
+# Anything written in the generated-string syntax, valid or not; invalid forms are never sent.
+RESERVED = re.compile(r"\{\{\s*(?:text|email)\s*:[^}]*\}\}")
 # An email needs 18 characters to hold the whole 12-character run id: id + "@" + "a.org".
 LIMITS = {"text": (1, 10000), "email": (18, 320)}
 
@@ -70,6 +72,9 @@ def render(value, variables: dict):
             if match := PLACEHOLDER.fullmatch(node):
                 return lookup(match)
             node = GENERATED.sub(expand, node)
+            for malformed in RESERVED.findall(node):
+                if not GENERATED.fullmatch(malformed):
+                    missing.add(re.sub(r"\s+", "", malformed.strip("{}")))
             return PLACEHOLDER.sub(lambda match: stringify(lookup(match)), node)
         return node
 

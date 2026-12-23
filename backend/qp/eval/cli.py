@@ -130,13 +130,14 @@ def review_command(directory: Path):
 @app.command("audit")
 def audit_command(
     directory: Path,
-    by: Annotated[
-        str, typer.Option(help="抽查人，写进 labels.yaml；可信度要求人工抽查，AI 助手的名字不算")
+    by: Annotated[str, typer.Option(help="抽查人，写进 labels.yaml")],
+    kind: Annotated[
+        str, typer.Option(help="human：人工抽查；agent：AI 助手抽查，可信度不计为人工")
     ],
     n: Positive = 20,
     seed: int = 0,
 ):
-    invoke(audit, directory, n, seed, by)
+    invoke(audit, directory, n, seed, by, kind)
 
 
 @app.command("compare")

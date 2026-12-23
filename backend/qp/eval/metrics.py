@@ -1,4 +1,3 @@
-import re
 from collections import Counter, defaultdict
 
 
@@ -89,14 +88,6 @@ def added_detection(manifest, exclude=()):
     )
 
 
-# Names coding agents and assistants sign with; an audit by one of them is not independent.
-AGENTS = re.compile(r"claude|codex|gpt|copilot|gemini|cursor|\bai\b|agent|bot|未记录", re.I)
-
-
-def human(auditor):
-    return not AGENTS.search(auditor)
-
-
 def trust(manifest, samples, labels):
     """Whether a run can be compared with others, and what stands in the way."""
     from qp.eval.attribution import OWNERS, category_name
@@ -124,7 +115,7 @@ def trust(manifest, samples, labels):
         "stale_references": list(manifest.get("stale_references", [])),
         "audited": len(audits),
         "audit_exempt": exempt,
-        "audit_required": 0 if exempt else min(AUDIT_SIZE, rows),
+        "audit_required": 0 if exempt else AUDIT_SIZE,
         "agree": sum(a["agree"] for a in audits.values()),
         "auditors": auditors,
         "non_model": sum(OWNERS[category_name(c["category"])] == "非模型" for c in confirmed),
@@ -136,10 +127,13 @@ def trust(manifest, samples, labels):
         reasons.append(f"未判定的点 {unknown} 个，超过 {UNKNOWN_LIMIT}")
     if result["reference_failures"]:
         reasons.append(f"参考答案自检未通过 {len(result['reference_failures'])} 项")
-    if not exempt and not rows:
-        reasons.append("模型运行没有可抽查的匹配结果")
-    if audits and not all(human(a) for a in auditors):
+    if not exempt and rows < AUDIT_SIZE:
+        reasons.append(f"模型运行可抽查的匹配结果只有 {rows} 条，不足 {AUDIT_SIZE}")
+    # Who audited is declared when the audit is recorded; names are not guessed at.
+    if audits and not all(a.get("kind") == "human" and a.get("by") for a in audits.values()):
         reasons.append("抽查不是人工独立完成（抽查人：" + "、".join(auditors) + "）")
+    if manifest.get("dirty") or (manifest.get("rescored") or {}).get("dirty"):
+        reasons.append("运行或重评分时工作区有未提交改动，记录的提交无法复现")
     pending = len(audits) < result["audit_required"]
     result["reasons"] = reasons
     result["verdict"] = UNUSABLE if reasons else PENDING if pending else USABLE

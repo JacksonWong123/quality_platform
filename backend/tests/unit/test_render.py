@@ -61,10 +61,12 @@ def test_email_is_unique_per_run_and_stable_within_a_run():
     assert first[0] == first[1] != second
 
 
-@pytest.mark.parametrize("token", ["text:0", "text:10001", "email:17", "email:321"])
+@pytest.mark.parametrize(
+    "token", ["text:0", "text:10001", "email:17", "email:321", "text:-1", "email: abc", "text:"]
+)
 def test_out_of_range_lengths_are_reported(token):
     value, missing = render("{{" + token + "}}", {"run_id": "r"})
-    assert value == "{{" + token + "}}" and missing == {token}
+    assert value == "{{" + token + "}}" and missing == {token.replace(" ", "")}
 
 
 def test_generated_strings_are_not_variables():

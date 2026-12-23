@@ -119,3 +119,9 @@ def test_long_literal_errors_only_cover_inputs_and_expected_values():
     assert long_literal_errors(short) == [
         "d1.case.body.email 的 {{email:7}} 超出范围，N 须在 18–320"
     ]
+    malformed = batch(
+        draft(case={**case, "headers": {}, "body": {"r": "x{{text:-1}}"}, "assertions": []})
+    )
+    assert long_literal_errors(malformed) == [
+        "d1.case.body.r 的 {{text:-1}} 写法不对，应为 {{text:N}} 或 {{email:N}}，N 为正整数"
+    ]

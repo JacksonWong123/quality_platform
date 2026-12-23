@@ -1,5 +1,7 @@
+import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -27,14 +29,52 @@ def read_run(directory):
 
 
 SCHEMA_VERSION = 2
+# Bump when a change to the scoring code can change any score; tests pin the code's
+# fingerprint so that every change to it forces that decision.
+SCORER_VERSION = 1
+SCORING_CODE = (
+    "attribution.py",
+    "facts.py",
+    "match.py",
+    "metrics.py",
+    "pipeline.py",
+    "rescore.py",
+    "tasks.py",
+)
+
+
+def scorer_fingerprint():
+    digest = hashlib.sha256()
+    for name in SCORING_CODE:
+        digest.update(name.encode() + b"\0" + (Path(__file__).parent / name).read_bytes())
+    return digest.hexdigest()
+
+
+def dirty_worktree():
+    """Whether tracked sources differ from HEAD, so the recorded commit cannot reproduce a run."""
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no", "--", "backend", "evals"],
+        cwd=Path(__file__).resolve().parents[3],
+        capture_output=True,
+        text=True,
+    )
+    return status.returncode != 0 or bool(status.stdout.strip())
 
 
 def read_current(directory):
-    """read_run for results in the current sample schema; older ones must be rescored first."""
+    """read_run for results in the current schema scored by the current scorer.
+
+    Older results must be rescored first, so one report or comparison never mixes scorers.
+    """
     manifest, samples, baselines = read_run(directory)
     if samples and any(s.get("schema_version") != SCHEMA_VERSION for s in samples):
         raise ValueError(
             f"{directory} 是旧版结果格式，请先用 qp eval rescore 按当前任务和规则重评分"
+        )
+    if manifest.get("scorer_version") != SCORER_VERSION:
+        raise ValueError(
+            f"{directory} 的评分版本为 {manifest.get('scorer_version', '未记录')}，"
+            f"当前为 {SCORER_VERSION}，请先用 qp eval rescore 按当前规则重评分"
         )
     return manifest, samples, baselines
 

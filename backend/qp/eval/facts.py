@@ -65,7 +65,12 @@ class History:
 
     def observe(self, case, request, response, assertions=None):
         if response is None:
-            return Fact.literal(case)
+            # Not executed, but the engine may have rendered the request before skipping it:
+            # a {{text:N}} body still shows which point the draft aimed at.
+            fact = Fact.literal(case)
+            if request is not None and "body" in request:
+                fact.body = request["body"]
+            return fact
         headers = {k.lower(): v for k, v in request["headers"].items()}
         auth_header = headers.get("authorization")
         scheme, credential = bearer(auth_header)

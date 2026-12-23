@@ -4,10 +4,10 @@ import pytest
 
 from qp.eval.compare import compare
 from qp.eval.report import audit, render_report, review
-from qp.eval.results import read_labels, save_label, write_json, write_lines
+from qp.eval.results import SCORER_VERSION, read_labels, write_json, write_lines
 
 
-def sample_row(hit, repeat=1, task="t", state="valid"):
+def sample_row(hit, repeat=1, task="t", state="valid", rows=1):
     sample_id = f"{task}-r{repeat}"
     issue = {
         "event": "miss",
@@ -37,16 +37,17 @@ def sample_row(hit, repeat=1, task="t", state="valid"):
         "outcomes": {"p": {"outcome": "hit" if hit else "insufficient", "detail": None}},
         "matches": [
             {"draft": "d", "point": "p", "result": "hit" if hit else "weak", "basis": "minimum=1"}
-        ],
+        ]
+        * rows,
     }
 
 
-def result_dir(path, hit, model="reference", repeats=(1,), tasks=None):
+def result_dir(path, hit, model="reference", repeats=(1,), tasks=None, rows=1):
     path.mkdir()
     (path / "traces").mkdir()
     hits = hit if isinstance(hit, list) else [hit]
-    rows = [sample_row(h, r) for r, h in zip(repeats, hits, strict=True)]
-    for row in rows:
+    samples = [sample_row(h, r, rows=rows) for r, h in zip(repeats, hits, strict=True)]
+    for row in samples:
         write_json(
             path / row["trace"],
             {"drafts": {"drafts": [{"key": "d", "case": {"title": "check"}}]}},
@@ -57,7 +58,8 @@ def result_dir(path, hit, model="reference", repeats=(1,), tasks=None):
             "id": path.name,
             "model": model,
             "git_sha": "abcd",
-            "repeat": len(rows),
+            "repeat": len(samples),
+            "scorer_version": SCORER_VERSION,
             "duration_seconds": 1.5,
             "tasks": tasks or {"t": "hash"},
             "matrix": {},
@@ -65,9 +67,13 @@ def result_dir(path, hit, model="reference", repeats=(1,), tasks=None):
             "reference_failures": [],
         },
     )
-    write_lines(path / "samples.jsonl", rows)
+    write_lines(path / "samples.jsonl", samples)
     write_lines(path / "baseline.jsonl", [])
     return path
+
+
+def audits(by="张三", kind="human", n=20):
+    return {"audit": {f"k{i}": {"agree": True, "by": by, "kind": kind} for i in range(n)}}
 
 
 def edit_manifest(directory, **values):
@@ -87,14 +93,31 @@ def test_review_and_audit_record_labels(tmp_path):
         return next(answers)
 
     review(a, labels, ask)
-    audit(a, 20, 7, "张三", labels, ask)
+    audit(a, 20, 7, " 张三 ", "human", labels, ask)
     stored = read_labels(labels, "a")
     assert stored["review"]["t-r1/miss/p"]["category"] == "没用好上下文"
     entry = next(iter(stored["audit"].values()))
-    assert entry["category"] == "评测规则误判" and entry["by"] == "张三"
+    assert entry["category"] == "评测规则误判"
+    assert (entry["by"], entry["kind"]) == ("张三", "human")
     report = (a / "report.md").read_text()
-    assert "1/1 条，一致率 0/1 (0.0%)，抽查人 张三" in report
-    assert "**结论：可用于对比**" in report
+    assert "1/20 条，一致率 0/1 (0.0%)，抽查人 张三" in report
+    # One match row is too few to audit 20: the run cannot be compared.
+    assert "**结论：不可用**。模型运行可抽查的匹配结果只有 1 条，不足 20" in report
+
+
+@pytest.mark.parametrize(
+    "by,kind,message",
+    [
+        ("  ", "human", "抽查人"),
+        ("Codex", "human", "AI 助手"),
+        ("deepseek-chat", "human", "AI 助手"),
+        ("张三", "robot", "human 或 agent"),
+    ],
+)
+def test_audit_rejects_unusable_auditors(tmp_path, by, kind, message):
+    run = result_dir(tmp_path / "run", True, model="model")
+    with pytest.raises(ValueError, match=message):
+        audit(run, 1, 0, by, kind, tmp_path / "labels.yaml", lambda _: "y")
 
 
 def test_report_refuses_old_results(tmp_path):
@@ -106,35 +129,52 @@ def test_report_refuses_old_results(tmp_path):
         render_report(run, tmp_path / "labels.yaml")
 
 
+def test_report_and_compare_refuse_another_scorer_version(tmp_path):
+    old = result_dir(tmp_path / "old", True)
+    new = result_dir(tmp_path / "new", True)
+    edit_manifest(old, scorer_version=SCORER_VERSION - 1)
+    with pytest.raises(ValueError, match="评分版本"):
+        render_report(old, tmp_path / "labels.yaml")
+    with pytest.raises(ValueError, match="rescore"):
+        compare(old, new, tmp_path / "labels.yaml")
+    manifest = json.loads((new / "manifest.json").read_text())
+    del manifest["scorer_version"]
+    write_json(new / "manifest.json", manifest)
+    with pytest.raises(ValueError, match="评分版本"):
+        render_report(new, tmp_path / "labels.yaml")
+
+
 def test_trust_verdict(tmp_path):
     from qp.eval.metrics import trust
 
-    run = result_dir(tmp_path / "run", True, model="model")
+    run = result_dir(tmp_path / "run", True, model="model", rows=20)
     manifest = json.loads((run / "manifest.json").read_text())
     rows = [json.loads(line) for line in (run / "samples.jsonl").read_text().splitlines()]
     assert trust(manifest, rows, {})["verdict"] == "待人工抽查"
-    human = {"audit": {"x": {"agree": True, "by": "张三"}}}
+    assert trust(manifest, rows, audits(n=19))["verdict"] == "待人工抽查"
+    human = audits()
     assert trust(manifest, rows, human)["verdict"] == "可用于对比"
-    claude = {"audit": {"x": {"agree": True, "by": "Claude"}}}
-    result = trust(manifest, rows, claude)
+    result = trust(manifest, rows, audits(by="Claude", kind="agent"))
     assert result["verdict"] == "不可用" and "抽查不是人工独立完成" in result["reasons"][0]
-    unrecorded = {"audit": {"x": {"agree": True}}}
+    # Entries without a declared kind, from before kinds were recorded, are not human.
+    unrecorded = {"audit": {k: {"agree": True, "by": "张三"} for k in human["audit"]}}
     assert trust(manifest, rows, unrecorded)["verdict"] == "不可用"
+    # Names are not guessed at: a surname containing "bot" is still a person.
+    assert trust(manifest, rows, audits(by="Talbot"))["verdict"] == "可用于对比"
     failed = [dict(rows[0], sample_state="framework_failure")]
     assert trust(manifest, failed, human)["reasons"] == ["框架原因的生成失败 1 个"]
     unknown = [dict(rows[0], outcomes={str(i): {"outcome": "unknown"} for i in range(4)})]
     assert trust(manifest, unknown, human)["reasons"] == ["未判定的点 4 个，超过 3"]
     broken = dict(manifest, reference_failures=["t-r1"])
     assert trust(broken, rows, human)["reasons"] == ["参考答案自检未通过 1 项"]
-    for agent in ("Codex", "gpt-5", "Claude Code", "copilot"):
-        audited = {"audit": {"x": {"agree": True, "by": agent}}}
-        assert trust(manifest, rows, audited)["verdict"] == "不可用", agent
-    # A model run with nothing to audit cannot pass the audit gate.
+    # A model run with fewer rows than the audit size cannot pass, whatever was audited.
+    small = [dict(rows[0], matches=rows[0]["matches"][:1])]
+    result = trust(manifest, small, audits(n=1))
+    assert result["reasons"] == ["模型运行可抽查的匹配结果只有 1 条，不足 20"]
     failed_all = [dict(rows[0], matches=[], sample_state="model_failure")]
-    result = trust(manifest, failed_all, {})
-    assert result["verdict"] == "不可用" and result["reasons"] == ["模型运行没有可抽查的匹配结果"]
+    assert trust(manifest, failed_all, {})["verdict"] == "不可用"
     # The reference corpus needs no matcher audit.
-    assert trust(dict(manifest, model="reference"), rows, {})["verdict"] == "可用于对比"
+    assert trust(dict(manifest, model="reference"), small, {})["verdict"] == "可用于对比"
     confirmed = {
         "review": {"t-r1/miss/p": {"confirmed": True, "category": "评测规则误判"}},
         **human,
@@ -187,10 +227,12 @@ def test_compare_threshold_and_task_hash(tmp_path):
 
 
 def test_compare_marks_pending_audit(tmp_path):
-    a = result_dir(tmp_path / "a", True, model="model")
-    b = result_dir(tmp_path / "b", True, model="model")
+    from qp.eval.results import save_labels
+
+    a = result_dir(tmp_path / "a", True, model="model", rows=20)
+    b = result_dir(tmp_path / "b", True, model="model", rows=20)
     labels = tmp_path / "labels.yaml"
-    save_label(labels, "a", "audit", "k", {"agree": True, "by": "张三"})
+    save_labels(labels, "a", "audit", audits()["audit"])
     text = compare(a, b, labels)
     assert "注意：B 的可信度为「待人工抽查」" in text and "注意：A" not in text
 

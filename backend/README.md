@@ -40,7 +40,7 @@ uv run qp report show 1
 用例中的字符串可以写两种定长占位符，执行时渲染：
 
 - `{{text:N}}`：N 取 1–10000，渲染成恰好 N 个字母数字。每 10 个字符一组，组末是累计长度，例如 `aaaaaaaa10aaaaaaaa20`。
-- `{{email:N}}`：N 取 18–320（要放下完整的 12 位 `run_id`），渲染成恰好 N 个字符、格式合法的 email，本地部分以 `run_id` 开头，所以每次运行都不同。超过 254 时只因过长而不合法，可用来测上限越界。
+- `{{email:N}}`：N 取 18–320（要放下完整的 12 位 `run_id`），渲染成恰好 N 个字符、格式合法的 email，本地部分以 `run_id` 开头，所以每次运行都不同。超过 254 时只因过长而不合法，可用来测上限越界。`text:`、`email:` 写法不对或 N 超出范围时，生成阶段要求模型重写，执行阶段按缺少变量跳过，不会原样发送。
 
 两种占位符都能与字面量或变量拼接，例如 `x'{{text:198}}`。断言写同一个占位符时，渲染结果与请求一致。超出范围的 N 按缺少变量处理。AI 助手起草的请求和断言里不能有 100 个以上的手写字符，测长度边界必须使用占位符；标题、说明等文字不受限制。
 
@@ -143,11 +143,13 @@ uv run qp eval run --model reference --repeat 1 --out ../evals/results/reference
 uv run qp eval run --model deepseek-flash --only order-qty-boundary,account-email --repeat 1
 uv run qp eval report ../evals/results/reference
 uv run qp eval review ../evals/results/reference
-uv run qp eval audit ../evals/results/comparison --by <抽查人> --n 20 --seed 123
+uv run qp eval audit ../evals/results/comparison --by <抽查人> --kind human --n 20 --seed 123
 uv run qp eval compare ../evals/results/baseline ../evals/results/comparison
 ```
 
-报告第一节是「可信度」：有效样本数、生成失败（区分模型和框架原因）、未判定的点、参考答案自检、匹配器抽查和已确认的非模型条目，最后给出「可用于对比」「待人工抽查」或「不可用」。框架原因的生成失败、未判定的点超过 3 个、参考答案自检未通过、抽查人缺失或不是人工，都会判为不可用。模型运行至少要有 20 条人工抽查才算可用，参考答案运行不需要抽查。之后依次是场景覆盖、缺陷检出、草稿质量、成本、归因和样本明细。
+报告第一节是「可信度」：有效样本数、生成失败（区分模型和框架原因）、未判定的点、参考答案自检、匹配器抽查和已确认的非模型条目，最后给出「可用于对比」「待人工抽查」或「不可用」。框架原因的生成失败、未判定的点超过 3 个、参考答案自检未通过、模型运行的匹配结果不足 20 条、抽查不是人工完成、运行或重评分时工作区有未提交改动，都会判为不可用。模型运行至少要有 20 条人工抽查才算可用，参考答案运行不需要抽查。抽查用 `--by` 写姓名、`--kind human|agent` 声明身份；写成 AI 助手的名字却声明 human 会被拒绝。
+
+manifest 记录评分版本 `scorer_version`，`report`、`compare` 和 `labels` 只读当前版本的结果，旧版本须先重评分。评分代码的指纹由 `tests/unit/test_eval_scorer_version.py` 固定，改动评分代码时须判断是否加版本号。之后依次是场景覆盖、缺陷检出、草稿质量、成本、归因和样本明细。
 
 `compare` 要求两边的任务定义相同，否则报错，提示先用当前任务重评分两边；`--allow-task-diff` 只输出警告。每个点按 3 次重复里的命中次数比较，变化不少于 2 次才列为变化，变化 1 次归入噪声范围。任一边可信度为不可用时，结果开头会标明不可用于结论。
 
@@ -190,7 +192,7 @@ uv run qp eval labels export "$dest" --out "$dest/review.yaml"
 uv run qp eval labels export "$dest" --out "$dest/review.yaml" --merge "$dest/review.yaml"
 # 逐条复核后再导入，并独立抽查匹配器
 uv run qp eval labels import "$dest" "$dest/review.yaml"
-uv run qp eval audit "$dest" --by <抽查人> --n 20 --seed 123
+uv run qp eval audit "$dest" --by <抽查人> --kind human --n 20 --seed 123
 ```
 
 导出只包含未确认项，已有文件不会被覆盖。对照 `trace` 检查草稿和执行依据，在 `category` 和 `note` 中填写类别与理由，保留建议来源 `suggested_by`。类别分两层。责任在模型的有：未想到隐含场景、没用好上下文、过度保守（能推出预期却只标待确认）、编造预期、用例写错（结构、依赖、数据准备）；责任不在模型的有：评测规则误判（任务定义或匹配器）、框架或工具问题（生成校验、工具、SUT 数据）。旧标注的类别显示时自动映射到新类别。导入会先校验运行 ID、条目 ID 和类别，仅把 `confirmed: true` 的项目写入 `evals/labels.yaml` 并更新报告。独立抽查结果单独计入一致率，`--by` 记下抽查人。

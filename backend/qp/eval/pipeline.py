@@ -29,7 +29,7 @@ from qp.eval.generators import (
 )
 from qp.eval.match import assess
 from qp.eval.metrics import draft_metrics, matrix, split_detections, unrepeatable
-from qp.eval.results import SCHEMA_VERSION, write_json, write_lines
+from qp.eval.results import SCHEMA_VERSION, SCORER_VERSION, dirty_worktree, write_json, write_lines
 from qp.eval.sut import ComposeSut, reset_database
 from qp.eval.tasks import ROOT
 from qp.eval.workspace import Workspace, create_workspace
@@ -340,6 +340,8 @@ async def evaluate(
         "model": model,
         "repeat": repeat,
         "git_sha": revision.stdout.strip(),
+        "scorer_version": SCORER_VERSION,
+        "dirty": await asyncio.to_thread(dirty_worktree),
         "catalog": catalog_hash(),
         "catalog_definitions": definitions_of(catalog),
         "tasks": {t.id: task_hash(t) for t in tasks},

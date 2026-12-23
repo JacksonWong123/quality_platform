@@ -1,5 +1,6 @@
 import json
 import random
+import re
 from collections import Counter
 
 from qp.eval.attribution import CATEGORIES, OWNERS, category_name
@@ -269,7 +270,24 @@ def review(directory, labels_path=LABELS, ask=input, show=print):
     render_report(directory, labels_path)
 
 
-def audit(directory, n, seed, by, labels_path=LABELS, ask=input, show=print):
+# Model names an audit by an assistant would be signed with; checked as whole words.
+AGENT_NAMES = {"claude", "codex", "chatgpt", "gpt", "copilot", "gemini", "deepseek", "cursor"}
+
+
+def auditor(by, kind):
+    """The stored (name, kind) of an auditor, refusing blanks and assistants posing as people."""
+    by = by.strip()
+    if not by:
+        raise ValueError("请用 --by 写明抽查人")
+    if kind not in ("human", "agent"):
+        raise ValueError("--kind 须为 human 或 agent")
+    if kind == "human" and AGENT_NAMES & set(re.split(r"[^0-9a-z]+", by.lower())):
+        raise ValueError(f"{by} 是 AI 助手的名字，请用 --kind agent")
+    return by, kind
+
+
+def audit(directory, n, seed, by, kind, labels_path=LABELS, ask=input, show=print):
+    by, kind = auditor(by, kind)
     manifest, samples, _ = read_current(directory)
     run_id = manifest["id"]
     existing = read_labels(labels_path, run_id).get("audit", {})
@@ -289,7 +307,7 @@ def audit(directory, n, seed, by, labels_path=LABELS, ask=input, show=print):
         answer = ask("同意匹配结果？[y/n] ").lower().strip()
         if answer not in ("y", "n"):
             raise ValueError("请输入 y 或 n")
-        value = {"agree": answer == "y", "note": ask("备注 "), "by": by}
+        value = {"agree": answer == "y", "note": ask("备注 "), "by": by, "kind": kind}
         if answer == "n":
             value["category"] = "评测规则误判"
         save_label(labels_path, run_id, "audit", key, value)

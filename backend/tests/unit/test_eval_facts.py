@@ -125,3 +125,21 @@ def test_order_status_follows_successful_writes():
     assert patch.order_status == "created"
     observe("PATCH", "/orders/{id}", "/orders/4", "a", 422, data=None)
     assert observe("GET", "/orders/{id}", "/orders/4", "a").order_status == "cancelled"
+
+
+def test_a_skipped_case_keeps_the_request_the_engine_rendered():
+    case = CaseSpec(
+        title="skip",
+        method="POST",
+        path="/orders",
+        headers={"X": "{{missing}}"},
+        body={"remark": "{{text:3}}"},
+    )
+    rendered = {
+        "url": "http://sut/orders",
+        "headers": {"X": "{{missing}}"},
+        "body": {"remark": "aaa"},
+    }
+    fact = History().observe(case, rendered, None)
+    assert fact.body == {"remark": "aaa"} and not fact.observed
+    assert History().observe(case, None, None).body == {"remark": "{{text:3}}"}

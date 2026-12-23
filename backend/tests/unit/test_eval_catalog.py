@@ -84,3 +84,26 @@ def test_stale_switches_prefer_recorded_definitions(monkeypatch):
         "catalog_definitions": {"a": bug().model_dump(), "gone": bug().model_dump()},
     }
     assert rescore.stale_switches(manifest, "new", True) == ["gone"]
+
+
+def test_legacy_rescores_fall_back_to_the_rescoring_commit(monkeypatch):
+    import qp.eval.rescore as rescore
+
+    seen = []
+
+    def catalog_at(sha, digest):
+        seen.append(sha)
+        if sha != "rescored":
+            raise ValueError("catalog at sha differs from the run's catalog hash")
+        return {"a": bug()}
+
+    monkeypatch.setattr(rescore, "catalog_at", catalog_at)
+    monkeypatch.setattr(rescore, "load_catalog", lambda: {"a": bug(implemented=False)})
+    manifest = {
+        "catalog": "old",
+        "git_sha": "original",
+        "bugs": ["a"],
+        "rescored": {"git_sha": "rescored"},
+    }
+    assert rescore.stale_switches(manifest, "new", True) == ["a"]
+    assert seen == ["rescored"]

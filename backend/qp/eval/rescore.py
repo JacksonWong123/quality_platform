@@ -16,7 +16,7 @@ from qp.eval.facts import execution_facts
 from qp.eval.metrics import matrix
 from qp.eval.pipeline import CLEAN, RECHECK, Sample, analyze, reference_failures, task_hash
 from qp.eval.report import render_report
-from qp.eval.results import read_run, write_json, write_lines
+from qp.eval.results import SCORER_VERSION, dirty_worktree, read_run, write_json, write_lines
 from qp.eval.tasks import ROOT
 from qp.eval.workspace import Workspace
 
@@ -121,6 +121,19 @@ async def restore_run(source, tasks, factory=None):
     return manifest, records, bases, rows, refs
 
 
+def legacy_catalog(manifest, recorded):
+    """The catalog behind a manifest without definitions: a rescore recorded the hash of the
+    catalog at its own commit, a run the one at the run's commit."""
+    shas = [(manifest.get("rescored") or {}).get("git_sha"), manifest["git_sha"]]
+    error = None
+    for sha in filter(None, shas):
+        try:
+            return catalog_at(sha, recorded)
+        except ValueError as exc:
+            error = exc
+    raise error
+
+
 def stale_switches(manifest, fingerprint, allow):
     """Switches redefined since the run; refused unless the caller accepts losing them."""
     recorded = manifest.get("catalog", LEGACY_CATALOG)
@@ -130,7 +143,7 @@ def stale_switches(manifest, fingerprint, allow):
         # Kept by runs and rescores since the switch-by-switch comparison was added.
         old = {name: Bug.model_validate(d) for name, d in manifest["catalog_definitions"].items()}
     else:
-        old = catalog_at(manifest["git_sha"], recorded)
+        old = legacy_catalog(manifest, recorded)
     stale = changed_bugs(old, load_catalog(), manifest["bugs"])
     if stale and not allow:
         raise ValueError(
@@ -162,7 +175,9 @@ async def rescore(source, out, tasks, factory=None, stale_bugs=False):
             )
         ).strip(),
         "at": now.isoformat(),
+        "dirty": await asyncio.to_thread(dirty_worktree),
     }
+    manifest["scorer_version"] = SCORER_VERSION
     manifest["id"] = now.strftime("%Y%m%dT%H%M%S.%fZ")
     manifest["stale_bugs"] = sorted({*manifest.get("stale_bugs", []), *stale})
     # Notes only explain switches; show the current wording.
