@@ -4,7 +4,8 @@ import re
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]\w*)\s*\}\}")
 # Exact-length generated strings: {{text:N}} and {{email:N}}, expanded at render time.
 GENERATED = re.compile(r"\{\{\s*(text|email)\s*:\s*(\d+)\s*\}\}")
-LIMITS = {"text": (1, 10000), "email": (7, 320)}
+# An email needs 18 characters to hold the whole 12-character run id: id + "@" + "a.org".
+LIMITS = {"text": (1, 10000), "email": (18, 320)}
 
 
 def stringify(value):

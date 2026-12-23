@@ -31,6 +31,7 @@ OUTCOME_OF = {
     "hedged": "insufficient",
     "unflagged": "unflagged",
     "unknown": "unknown",
+    "unexecuted": "unexecuted",
 }
 MODEL_FAILURES = ("UnexpectedModelBehavior", "UsageLimitExceeded")
 
@@ -69,22 +70,16 @@ def failure_owner(error, stage):
     return "model" if inner.startswith(MODEL_FAILURES) else "framework"
 
 
-def point_outcomes(task, matches, hits, hedging, executed=None):
+def point_outcomes(task, matches, hits, hedging):
     """Best outcome of every point across the drafts, with the reason for insufficient ones.
 
-    `hedging` names the drafts that marked their behaviour as needing confirmation and
-    `executed` those that ran; an undecidable match from a draft that never ran is
-    "unexecuted", not a gap in the facts.
+    `hedging` names the drafts that marked their behaviour as needing confirmation. Drafts
+    that never ran already carry "unexecuted" from assess.
     """
     outcomes = {}
     for point in task.points:
         rows = [m for m in matches if m["point"] == point.id and m["result"] in OUTCOME_OF]
-        found = {
-            "unexecuted"
-            if m["result"] == "unknown" and executed is not None and m["draft"] not in executed
-            else OUTCOME_OF[m["result"]]
-            for m in rows
-        } | ({"hit"} if point.id in hits else set())
+        found = {OUTCOME_OF[m["result"]] for m in rows} | ({"hit"} if point.id in hits else set())
         outcome = next((o for o in OUTCOMES if o in found), "undrafted")
         detail = None
         if outcome == "insufficient":

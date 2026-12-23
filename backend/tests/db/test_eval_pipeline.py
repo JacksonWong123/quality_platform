@@ -155,6 +155,10 @@ async def test_generate_apply_execute_and_restore(session_factory, tmp_path, gen
         assert sample["tools"] == ["list_cases", "get_endpoint_spec(POST /orders)"]
 
     assert (out / "executions.jsonl").exists()
+    if not generation_error:
+        # Rendered expectations are kept so the matcher compares like with like.
+        record = json.loads((out / "executions.jsonl").read_text().splitlines()[-1])
+        assert any(r["assertion_results"] for r in record["results"])
     assert len(manifest["catalog"]) == 64
     from qp.eval.rescore import rescore
 

@@ -126,6 +126,13 @@ def test_trust_verdict(tmp_path):
     assert trust(manifest, unknown, human)["reasons"] == ["未判定的点 4 个，超过 3"]
     broken = dict(manifest, reference_failures=["t-r1"])
     assert trust(broken, rows, human)["reasons"] == ["参考答案自检未通过 1 项"]
+    for agent in ("Codex", "gpt-5", "Claude Code", "copilot"):
+        audited = {"audit": {"x": {"agree": True, "by": agent}}}
+        assert trust(manifest, rows, audited)["verdict"] == "不可用", agent
+    # A model run with nothing to audit cannot pass the audit gate.
+    failed_all = [dict(rows[0], matches=[], sample_state="model_failure")]
+    result = trust(manifest, failed_all, {})
+    assert result["verdict"] == "不可用" and result["reasons"] == ["模型运行没有可抽查的匹配结果"]
     # The reference corpus needs no matcher audit.
     assert trust(dict(manifest, model="reference"), rows, {})["verdict"] == "可用于对比"
     confirmed = {
@@ -143,6 +150,7 @@ def test_report_sections(tmp_path):
         matrix={
             "reuse": row | {"off_target": [], "added_hits": 1, "indirect": 1},
             "seeded": row | {"seed": True, "off_target": ["x"], "added_hits": 0},
+            "aimless": row | {"off_target": [], "added_hits": 0, "targeted": False},
         },
         notes={"reuse": "对应 U 点"},
     )
@@ -153,6 +161,7 @@ def test_report_sections(tmp_path):
     assert "草稿新增检出：1/2 (50.0%)" in report
     assert "| reuse | 否 | 1/2 | 2/2 | 对应 U 点；间接检出 1/2 |" in report
     assert "| seeded | 是 | 0/2 | 2/2 | 非目标任务 x |" in report
+    assert "| aimless | 否 | 0/2 | 2/2 | 没有任务以它为目标，不计入草稿新增检出 |" in report
     assert "| 误报（无缺陷环境下断言失败） | 0/2 (0.0%) |" in report
     assert "| 模型 | 没用好上下文 | 0 | 1 |" in report
     assert "可执行率" not in report
@@ -196,3 +205,11 @@ def test_compare_drops_switches_stale_on_either_side(tmp_path):
     text = compare(a, b, tmp_path / "labels.yaml")
     assert "草稿新增检出：1/1 (100.0%) → 1/1 (100.0%)" in text
     assert "| redefined（已失效，不参与对比） |" in text
+
+
+def test_compare_does_not_pair_different_repeat_counts(tmp_path):
+    a = result_dir(tmp_path / "a", [True])
+    b = result_dir(tmp_path / "b", [True, True, True], repeats=(1, 2, 3))
+    text = compare(a, b, tmp_path / "labels.yaml")
+    assert "上升" not in text
+    assert "重复次数不同、未比较 1 个：t/p 1/1 → 3/3" in text

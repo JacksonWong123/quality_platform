@@ -326,3 +326,68 @@ def test_resource_preconditions(context, expected):
         method="PATCH", path="/orders/{id}", order_status="created", resource_state="exists"
     )
     assert request_matches(pattern, fact("PATCH", "/orders/{id}", **context)) is expected
+
+
+def test_rendered_assertions_are_compared_with_the_rendered_request():
+    from types import SimpleNamespace
+
+    from qp.engine.models import JsonEq
+    from qp.eval.match import assess
+
+    point = Point(
+        id="max",
+        kind="documented",
+        request={"method": "POST", "path": "/accounts", "body": {"nickname": {"$len": 3}}},
+        basis="b",
+        expect={"status": 201, "json": {"data.nickname": {"$request_body": "nickname"}}},
+    )
+    task = SimpleNamespace(points=[point], covered=[])
+    rules = [
+        {"type": "status_eq", "expected": 201},
+        {"type": "json_eq", "path": "data.nickname", "expected": "{{text:3}}"},
+    ]
+    draft = drafted(
+        "d",
+        {
+            "method": "POST",
+            "path": "/accounts",
+            "body": {"nickname": "{{text:3}}"},
+            "assertions": rules,
+        },
+        action="create",
+    )
+    rendered = fact("POST", "/accounts", {"nickname": "aaa"}, status=201)
+    assert assess(task, [draft], [], {"d": rendered})[0][0]["result"] == "weak"
+    rendered.assertions = [
+        draft.case.assertions[0],
+        JsonEq(type="json_eq", path="data.nickname", expected="aaa"),
+    ]
+    assert assess(task, [draft], [], {"d": rendered})[0][0]["result"] == "hit"
+
+
+def test_unexecuted_drafts_contribute_no_hits():
+    from types import SimpleNamespace
+
+    from qp.eval.match import assess
+
+    point = Point(
+        id="p",
+        kind="documented",
+        request={"method": "POST", "path": "/accounts"},
+        basis="b",
+        expect={"status": 422},
+    )
+    task = SimpleNamespace(points=[point], covered=[])
+    draft = drafted(
+        "d",
+        {
+            "method": "POST",
+            "path": "/accounts",
+            "assertions": [{"type": "status_eq", "expected": 422}],
+        },
+        action="create",
+    )
+    facts = {"d": fact("POST", "/accounts", None, status=422)}
+    assert assess(task, [draft], [], facts, executed={"d"})[1] == {"p"}
+    rows, hits = assess(task, [draft], [], facts, executed=set())
+    assert hits == set() and rows[0]["result"] == "unexecuted"

@@ -18,7 +18,7 @@ from qp.eval.attribution import (
     skip_roots,
     tool_sequence,
 )
-from qp.eval.catalog import scope, verify_catalog
+from qp.eval.catalog import definitions_of, scope, verify_catalog
 from qp.eval.executions import RunRecord, catalog_hash
 from qp.eval.facts import execution_facts
 from qp.eval.generators import (
@@ -163,15 +163,16 @@ def analyze(sample, baseline):
         str(c.id): baseline.facts[str(base.id)]
         for c, base in zip(sample.workspace.seed, baseline.workspace.seed, strict=True)
     }
-    matches, hits = assess(sample.task, drafts, sample.workspace.seed, facts, seed_facts)
+    ids = {d.key: sample.ids.get(d.key) for d in sample.drafts}
+    draft_status = {k: sample.clean.get(i, "error") for k, i in ids.items()}
+    executed = {k for k, status in draft_status.items() if status in ("pass", "fail")}
+    matches, hits = assess(sample.task, drafts, sample.workspace.seed, facts, seed_facts, executed)
     broken = [
         str(c.id)
         for base, c in zip(baseline.workspace.seed, sample.workspace.seed, strict=True)
         if baseline.clean[str(base.id)] == "pass" and sample.clean[str(c.id)] != "pass"
     ]
     ordinary = {d.key for d in sample.drafts if not d.is_prerequisite}
-    ids = {d.key: sample.ids.get(d.key) for d in sample.drafts}
-    draft_status = {k: sample.clean.get(i, "error") for k, i in ids.items()}
     owner = failure_owner(sample.error, sample.error_stage)
     row = {
         "schema_version": SCHEMA_VERSION,
@@ -196,7 +197,6 @@ def analyze(sample, baseline):
             matches,
             hits,
             {d.key for d in drafts if d.needs_confirmation},
-            {k for k, status in draft_status.items() if status in ("pass", "fail")},
         ),
         "matches": matches,
         "case_ids": sample.ids,
@@ -341,6 +341,7 @@ async def evaluate(
         "repeat": repeat,
         "git_sha": revision.stdout.strip(),
         "catalog": catalog_hash(),
+        "catalog_definitions": definitions_of(catalog),
         "tasks": {t.id: task_hash(t) for t in tasks},
         "bugs": bugs,
         "unavailable": unavailable,

@@ -31,7 +31,7 @@ def test_text_concatenates_with_literals_and_variables():
     assert len(value) == 2 + 198 + 2 and value.startswith("x'aaaaaaaa10") and not missing
 
 
-@pytest.mark.parametrize("n", [7, 20, 64, 70, 100, 200, 253, 254])
+@pytest.mark.parametrize("n", [18, 20, 64, 70, 100, 200, 253, 254])
 def test_email_is_valid_with_exact_length(n):
     from email_validator import validate_email
 
@@ -41,8 +41,8 @@ def test_email_is_valid_with_exact_length(n):
     local, domain = value.split("@")
     assert len(local) <= 64 and all(1 <= len(label) <= 63 for label in domain.split("."))
     validate_email(value, check_deliverability=False)
-    if n >= len(run_id) + 6:
-        assert local.startswith(run_id)
+    # The whole run id is in every address, so runs never share one.
+    assert local.startswith(run_id)
 
 
 @pytest.mark.parametrize("n", [255, 320])
@@ -61,7 +61,7 @@ def test_email_is_unique_per_run_and_stable_within_a_run():
     assert first[0] == first[1] != second
 
 
-@pytest.mark.parametrize("token", ["text:0", "text:10001", "email:6", "email:321"])
+@pytest.mark.parametrize("token", ["text:0", "text:10001", "email:17", "email:321"])
 def test_out_of_range_lengths_are_reported(token):
     value, missing = render("{{" + token + "}}", {"run_id": "r"})
     assert value == "{{" + token + "}}" and missing == {token}

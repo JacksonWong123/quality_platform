@@ -130,7 +130,9 @@ def review_command(directory: Path):
 @app.command("audit")
 def audit_command(
     directory: Path,
-    by: Annotated[str, typer.Option(help="抽查人，写进 labels.yaml；可信度要求人工抽查")],
+    by: Annotated[
+        str, typer.Option(help="抽查人，写进 labels.yaml；可信度要求人工抽查，AI 助手的名字不算")
+    ],
     n: Positive = 20,
     seed: int = 0,
 ):

@@ -33,7 +33,7 @@ def ratio(count, total):
 def trust_section(result):
     audit = (
         "参考答案运行，不需要抽查"
-        if not result["audit_required"]
+        if result["audit_exempt"]
         else f"{result['audited']}/{result['audit_required']} 条，一致率 "
         f"{ratio(result['agree'], result['audited'])}，抽查人 "
         + ("、".join(result["auditors"]) or "—")
@@ -104,7 +104,7 @@ def detection_section(manifest):
         "## 缺陷检出",
         "",
         f"草稿新增检出：{ratio(added, total)}"
-        "（种子用例都没检出的开关中，草稿检出的「开关 × 重复」）",
+        "（有任务以它为目标、种子用例都没检出的开关中，目标任务的草稿检出的「开关 × 重复」）",
         "",
         "| 开关 | 种子已检出 | 草稿新增 | 参考答案 | 说明 |",
         "|---|---|---:|---:|---|",
@@ -122,6 +122,8 @@ def detection_section(manifest):
             remarks.append(f"间接检出 {row['indirect']}/{n}")
         if row["off_target"]:
             remarks.append("非目标任务 " + ", ".join(row["off_target"]))
+        if row.get("targeted") is False:
+            remarks.insert(0, "没有任务以它为目标，不计入草稿新增检出")
         if bug in stale:
             remarks.insert(0, "开关定义已变，检出已失效，不参与对比")
         added_hits = row.get("added_hits", row["hits"] if not row["seed"] else 0)
@@ -132,7 +134,8 @@ def detection_section(manifest):
     lines += [f"| {bug} | 未运行 | — | — | — |" for bug in manifest["unavailable"]]
     lines += [
         "",
-        "「草稿新增」：某个任务加入草稿后检出、而该任务自己的种子没有检出的重复次数。"
+        "「草稿新增」：以该开关为目标的任务加入草稿后检出、而该任务自己的种子没有检出的重复次数；"
+        "非目标任务的检出只写在说明列。"
         "只有开关影响的接口（`bugs.yaml` 的 `endpoints` 和 `observed_at`）上的失败才算检出，"
         "其他接口上的失败记为间接检出；开关全部跑完后再做一次无缺陷运行，"
         "届时不通过的用例记为「不可重复执行」，不参与检出。",

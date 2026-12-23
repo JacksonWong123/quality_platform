@@ -66,3 +66,21 @@ def test_stale_switches_refuse_unless_accepted(monkeypatch):
         rescore.stale_switches(manifest, "new", False)
     assert rescore.stale_switches(manifest, "new", True) == ["b"]
     assert rescore.stale_switches(dict(manifest, bugs=["a"]), "new", False) == []
+
+
+def test_stale_switches_prefer_recorded_definitions(monkeypatch):
+    import qp.eval.rescore as rescore
+
+    def no_git(*_):
+        raise AssertionError("recorded definitions make git unnecessary")
+
+    monkeypatch.setattr(rescore, "catalog_at", no_git)
+    # A switch removed from the catalog is stale and has no note to look up.
+    monkeypatch.setattr(rescore, "load_catalog", lambda: {"a": bug()})
+    manifest = {
+        "catalog": "old",
+        "git_sha": "sha",
+        "bugs": ["a", "gone"],
+        "catalog_definitions": {"a": bug().model_dump(), "gone": bug().model_dump()},
+    }
+    assert rescore.stale_switches(manifest, "new", True) == ["gone"]

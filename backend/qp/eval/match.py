@@ -66,7 +66,8 @@ def anchor(pattern, fact):
 
 
 def verdict(point, draft, fact=None):
-    rules = draft.case.assertions
+    # Compare what was sent with what was asserted after the same rendering.
+    rules = draft.case.assertions if fact is None or fact.assertions is None else fact.assertions
     statuses = {r.expected for r in rules if r.type == "status_eq"}
     if point.kind == "unspecified":
         if statuses or not all(point.allows(r) for r in rules):
@@ -123,7 +124,9 @@ def write_history(fact):
     ]
 
 
-def assess(task, drafts, seed, facts, seed_facts=None):
+def assess(task, drafts, seed, facts, seed_facts=None, executed=None):
+    """Match drafts with task points. `executed`, when given, names the drafts that ran:
+    a draft that was skipped or errored covers nothing, whatever its literal request says."""
     matches = []
     hits = set()
     for draft in drafts:
@@ -136,6 +139,8 @@ def assess(task, drafts, seed, facts, seed_facts=None):
                 continue
             matched_point |= matched is True
             result = verdict(point, draft, fact) if matched else "unknown"
+            if executed is not None and draft.key not in executed:
+                result = "unexecuted"
             rows.append(
                 {"draft": draft.key, "point": point.id, "result": result, "basis": point.basis}
             )

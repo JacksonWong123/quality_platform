@@ -27,10 +27,28 @@ class Fact:
     # State of the addressed resource before this request: exists, deleted or missing.
     resource_state: str | None = None
     order_status: str | None = None
+    # The draft's assertions as the engine rendered them for this request, when known.
+    assertions: list | None = field(default=None, repr=False)
 
     @classmethod
     def literal(cls, case):
         return cls(case.method, case.path, case.body, case.query)
+
+
+def bearer(header):
+    """(scheme, credential) as the SUT's HTTPBearer splits them: at the first space, unstripped."""
+    scheme, _, credential = (header or "").partition(" ")
+    return scheme, credential
+
+
+def rendered_assertions(case, results):
+    """The case's assertions with the expected values the engine actually rendered."""
+    if len(results) != len(case.assertions):
+        return None
+    return [
+        rule.model_copy(update={"expected": result.expected}) if hasattr(rule, "expected") else rule
+        for rule, result in zip(case.assertions, results, strict=True)
+    ]
 
 
 class History:
@@ -45,17 +63,17 @@ class History:
         self.emails = {}
         self.previous = []
 
-    def observe(self, case, request, response):
+    def observe(self, case, request, response, assertions=None):
         if response is None:
             return Fact.literal(case)
         headers = {k.lower(): v for k, v in request["headers"].items()}
         auth_header = headers.get("authorization")
-        scheme, _, credential = (auth_header or "").partition(" ")
-        credential = credential.strip()
+        scheme, credential = bearer(auth_header)
         account = None
         if not auth_header:
             auth = "none"
-        elif scheme.lower() != "bearer" or not credential:
+        elif scheme.lower() != "bearer" or len(credential.split()) != 1:
+            # The SUT answers missing_token unless exactly one token follows "Bearer".
             auth = "malformed"
         else:
             account = self.tokens.get(credential)
@@ -135,6 +153,7 @@ class History:
             self.orders.pop(resource, None)
             self.order_status.pop(resource, None)
             self.removed_orders.add(resource)
+        fact.assertions = assertions
         return fact
 
     def resource(self, path, resource):
@@ -154,14 +173,16 @@ class History:
 
 def execution_facts(results):
     history = History()
-    return {
-        r.case_id: history.observe(
-            CaseSpec.model_validate(r.case_snapshot),
+    facts = {}
+    for r in results:
+        case = CaseSpec.model_validate(r.case_snapshot)
+        facts[r.case_id] = history.observe(
+            case,
             r.request,
             r.response if r.status in ("pass", "fail") else None,
+            rendered_assertions(case, r.assertion_results) if r.assertion_results else None,
         )
-        for r in results
-    }
+    return facts
 
 
 def reference_facts(seed, drafts):
@@ -205,7 +226,7 @@ def reference_facts(seed, drafts):
         elif case.method == "PATCH" and status == 200 and isinstance(request["body"], dict):
             data = dict(request["body"])
         facts[identifier] = history.observe(
-            case, request, {"status": status, "body": {"data": data}}
+            case, request, {"status": status, "body": {"data": data}}, rules
         )
         for extract in case.extract:
             field_name = extract.path.removeprefix("data.")
@@ -217,8 +238,8 @@ def reference_facts(seed, drafts):
 def offline_status(history, case, request):
     """Guess the SUT's answer for a reference case that asserts no status (unspecified points)."""
     header = next((v for k, v in request["headers"].items() if k.lower() == "authorization"), "")
-    scheme, _, credential = header.partition(" ")
-    account = history.tokens.get(credential.strip()) if scheme.lower() == "bearer" else None
+    scheme, credential = bearer(header)
+    account = history.tokens.get(credential) if scheme.lower() == "bearer" else None
     if case.path not in ("/accounts", "/auth/login") and (
         account is None or account in history.deleted
     ):

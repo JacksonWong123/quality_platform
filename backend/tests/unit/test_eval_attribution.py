@@ -100,8 +100,9 @@ def test_point_outcome_is_the_best_across_drafts():
     }
     assert point_outcomes(task, matches, {"a"}, set())["c"]["detail"] == "weak"
     unknown = [{"draft": "s", "point": "d", "result": "unknown"}]
-    assert point_outcomes(task, unknown, set(), set(), set())["d"]["outcome"] == "unexecuted"
-    assert point_outcomes(task, unknown, set(), set(), {"s"})["d"]["outcome"] == "unknown"
+    assert point_outcomes(task, unknown, set(), set())["d"]["outcome"] == "unknown"
+    skipped = [{"draft": "s", "point": "d", "result": "unexecuted"}]
+    assert point_outcomes(task, skipped, set(), set())["d"]["outcome"] == "unexecuted"
 
 
 def test_one_issue_per_point_and_guesses_only_where_the_point_is_hit():

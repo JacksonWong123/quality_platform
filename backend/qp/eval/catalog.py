@@ -44,6 +44,10 @@ def catalog_at(sha, expected, show=git_show):
     return {b.name: b for b in rows}
 
 
+def definitions_of(catalog):
+    return {name: bug.model_dump(mode="json") for name, bug in catalog.items()}
+
+
 def changed_bugs(old, new, names):
     """Switches whose definition changed; a note only explains a switch, so it is ignored."""
 

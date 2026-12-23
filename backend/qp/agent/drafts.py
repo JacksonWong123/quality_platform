@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from qp.db.models import Case, Endpoint, Module
 from qp.engine.models import CaseSpec, Model
-from qp.engine.render import GENERATED, PLACEHOLDER, placeholders
+from qp.engine.render import GENERATED, LIMITS, PLACEHOLDER, placeholders
 
 
 class CaseDraft(Model):
@@ -116,11 +116,12 @@ def literal_strings(value, path):
         for index, child in enumerate(value):
             yield from literal_strings(child, f"{path}[{index}]")
     elif isinstance(value, str):
-        yield path, len(PLACEHOLDER.sub("", GENERATED.sub("", value)))
+        yield path, value
 
 
 def long_literal_errors(draft_set: DraftSet):
-    """Hand-written long strings in request inputs or expected values; explanations are exempt."""
+    """Hand-written long strings, and generated ones the engine cannot render, in request
+    inputs or expected values; explanations are exempt."""
     errors = []
     for draft in draft_set.drafts:
         case = draft.case
@@ -129,12 +130,17 @@ def long_literal_errors(draft_set: DraftSet):
             if hasattr(rule, "expected"):
                 fields[f"assertions[{index}].expected"] = rule.expected
         for name, value in fields.items():
-            for path, length in literal_strings(value, f"{draft.key}.case.{name}"):
+            for path, text in literal_strings(value, f"{draft.key}.case.{name}"):
+                length = len(PLACEHOLDER.sub("", GENERATED.sub("", text)))
                 if length >= LONG_LITERAL:
                     errors.append(
                         f"{path} 含 {length} 个手写字符，"
                         "请改用 {{text:N}} 或 {{email:N}} 生成恰好 N 个字符"
                     )
+                for kind, n in GENERATED.findall(text):
+                    low, high = LIMITS[kind]
+                    if not low <= int(n) <= high:
+                        errors.append(f"{path} 的 {{{{{kind}:{n}}}}} 超出范围，N 须在 {low}–{high}")
     return errors
 
 

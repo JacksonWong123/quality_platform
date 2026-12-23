@@ -113,3 +113,9 @@ def test_long_literal_errors_only_cover_inputs_and_expected_values():
         "d1.case.body.mixed",
         "d1.case.assertions[0].expected[0]",
     ]
+    short = batch(
+        draft(case={**case, "headers": {}, "body": {"email": "{{email:7}}"}, "assertions": []})
+    )
+    assert long_literal_errors(short) == [
+        "d1.case.body.email 的 {{email:7}} 超出范围，N 须在 18–320"
+    ]

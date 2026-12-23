@@ -86,6 +86,8 @@ def test_malformed_authorization_is_not_an_invalid_token():
     assert observe("GET", "/orders", "/orders", header="Token abc", status=401).auth == "malformed"
     assert observe("GET", "/orders", "/orders", header="Bearer", status=401).auth == "malformed"
     assert observe("GET", "/orders", "/orders", header="Bearer  ", status=401).auth == "malformed"
+    # The SUT needs exactly one token after the scheme.
+    assert observe("GET", "/orders", "/orders", header="Bearer a b", status=401).auth == "malformed"
     assert observe("GET", "/orders", "/orders", "unknown", 401).auth == "invalid"
 
 

@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from qp.db.models import Result
+from qp.engine.models import AssertionResult
 from qp.eval.tasks import ROOT
 
 # bugs.yaml at ed9b76c, before manifests included a catalog fingerprint.
@@ -20,6 +21,8 @@ class Execution(BaseModel):
     request: dict
     response: dict | None
     status: str
+    # Rendered expectations; absent from records written before they were kept.
+    assertion_results: list[AssertionResult] = []
 
 
 class RunRecord(BaseModel):

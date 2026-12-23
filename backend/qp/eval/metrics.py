@@ -1,3 +1,4 @@
+import re
 from collections import Counter, defaultdict
 
 
@@ -22,7 +23,9 @@ def draft_metrics(case_ids, clean, ordinary, matches, unstable=()):
         "drafts": len(case_ids),
         "non_prerequisite": len(ordinary),
         "executable": statuses["pass"] + statuses["fail"],
-        "false_positives": statuses["fail"],
+        # Same population as non_prerequisite, the denominator it is reported against;
+        # a failing prerequisite still shows up as its own attribution issue.
+        "false_positives": sum(clean.get(case_ids[k]) == "fail" for k in ordinary if k in case_ids),
         "duplicates": len(duplicates & ordinary),
         "unrepeatable": len(set(case_ids.values()) & set(unstable)),
     }
@@ -71,17 +74,27 @@ def cost(samples):
 
 
 def added_detection(manifest, exclude=()):
-    """(switch x repeat detected by drafts, switch x repeat) over switches no seed detects.
-
-    Stale switches, and any in `exclude` (stale on the other side of a comparison), are left out.
+    """(switch x repeat detected by drafts, switch x repeat) over targeted switches no seed
+    detects. A switch no task aims at cannot be credited, so it stays out of the denominator;
+    stale switches, and any in `exclude` (stale on the other side of a comparison), too.
     """
     skipped = {*manifest.get("stale_bugs", []), *exclude}
     rows = [
-        row for bug, row in manifest["matrix"].items() if not row["seed"] and bug not in skipped
+        row
+        for bug, row in manifest["matrix"].items()
+        if not row["seed"] and row.get("targeted", True) and bug not in skipped
     ]
     return sum(row.get("added_hits", row["hits"]) for row in rows), sum(
         row["repeats"] for row in rows
     )
+
+
+# Names coding agents and assistants sign with; an audit by one of them is not independent.
+AGENTS = re.compile(r"claude|codex|gpt|copilot|gemini|cursor|\bai\b|agent|bot|未记录", re.I)
+
+
+def human(auditor):
+    return not AGENTS.search(auditor)
 
 
 def trust(manifest, samples, labels):
@@ -99,7 +112,8 @@ def trust(manifest, samples, labels):
     ]
     audits = labels.get("audit", {})
     auditors = sorted({str(a.get("by") or "未记录") for a in audits.values()})
-    required = min(AUDIT_SIZE, sum(len(s["matches"]) for s in samples))
+    exempt = manifest["model"] == "reference"
+    rows = sum(len(s["matches"]) for s in samples)
     result = {
         "samples": len(samples),
         "valid": states["valid"],
@@ -109,7 +123,8 @@ def trust(manifest, samples, labels):
         "reference_failures": list(manifest.get("reference_failures", [])),
         "stale_references": list(manifest.get("stale_references", [])),
         "audited": len(audits),
-        "audit_required": 0 if manifest["model"] == "reference" else required,
+        "audit_exempt": exempt,
+        "audit_required": 0 if exempt else min(AUDIT_SIZE, rows),
         "agree": sum(a["agree"] for a in audits.values()),
         "auditors": auditors,
         "non_model": sum(OWNERS[category_name(c["category"])] == "非模型" for c in confirmed),
@@ -121,12 +136,20 @@ def trust(manifest, samples, labels):
         reasons.append(f"未判定的点 {unknown} 个，超过 {UNKNOWN_LIMIT}")
     if result["reference_failures"]:
         reasons.append(f"参考答案自检未通过 {len(result['reference_failures'])} 项")
-    if audits and any(a == "未记录" or a.lower().startswith("claude") for a in auditors):
+    if not exempt and not rows:
+        reasons.append("模型运行没有可抽查的匹配结果")
+    if audits and not all(human(a) for a in auditors):
         reasons.append("抽查不是人工独立完成（抽查人：" + "、".join(auditors) + "）")
     pending = len(audits) < result["audit_required"]
     result["reasons"] = reasons
     result["verdict"] = UNUSABLE if reasons else PENDING if pending else USABLE
     return result
+
+
+def credited(sample, bug, seeded):
+    return bool(
+        sample["detections"].get(bug) and bug in sample["targets"] and sample["task"] not in seeded
+    )
 
 
 def drafted(sample, bug):
@@ -152,11 +175,11 @@ def matrix(bugs, samples, baselines, model, references=()):
             if model == "reference"
             else int(any(s["detections"].get(bug) for s in references)),
             "reference_repeats": len(groups) if model == "reference" else 1,
-            # Credit drafts only where their own task's seed missed the bug.
-            "added": any(s["detections"].get(bug) and s["task"] not in seeded for s in samples),
+            # Credit drafts only in tasks aimed at the bug whose own seed missed it.
+            "targeted": any(bug in s["targets"] for s in samples),
+            "added": any(credited(s, bug, seeded) for s in samples),
             "added_hits": sum(
-                any(s["detections"].get(bug) and s["task"] not in seeded for s in group)
-                for group in groups.values()
+                any(credited(s, bug, seeded) for s in group) for group in groups.values()
             ),
             # Tasks not aimed at the bug whose drafts (not seeds) detected it anyway.
             "off_target": sorted(

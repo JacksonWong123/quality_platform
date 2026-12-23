@@ -44,12 +44,16 @@ def compare(a, b, labels_path=LABELS, allow_task_diff=False):
         elif result["verdict"] != USABLE:
             lines.append(f"注意：{side} 的可信度为「{result['verdict']}」。")
     old, new = point_hits(left), point_hits(right)
-    changed, noise = [], []
+    changed, noise, unpaired = [], [], []
     for key in sorted(old.keys() & new.keys()):
         (x, n), (y, m) = old[key], new[key]
+        text = f"{'/'.join(key)} {x}/{n} → {y}/{m}"
+        if n != m:
+            # Hit counts out of different repeat counts are not comparable.
+            unpaired.append(text)
+            continue
         if x == y:
             continue
-        text = f"{'/'.join(key)} {x}/{n} → {y}/{m}"
         if abs(y - x) >= THRESHOLD:
             changed.append(f"- {text}（{'上升' if y > x else '下降'}）")
         else:
@@ -62,6 +66,8 @@ def compare(a, b, labels_path=LABELS, allow_task_diff=False):
         "",
         f"噪声范围内（变化 1 次）{len(noise)} 个" + (f"：{'，'.join(noise)}" if noise else "。"),
     ]
+    if unpaired:
+        lines += ["", f"重复次数不同、未比较 {len(unpaired)} 个：{'，'.join(unpaired)}"]
     covered = [coverage(left), coverage(right)]
     lines += ["", "## 场景覆盖", "", "| 场景 | A 命中 | B 命中 | A 每次都中 | B 每次都中 |"]
     lines.append("|---|---:|---:|---:|---:|")

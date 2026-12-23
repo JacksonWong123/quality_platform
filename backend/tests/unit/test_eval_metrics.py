@@ -12,6 +12,8 @@ def test_paired_runs_ignore_skips_and_preexisting_failures():
     clean = {"post": "pass", "patch": "fail", "get": "pass"}
     mutant = {"post": "fail", "patch": "fail", "get": "skip"}
     assert split_detections(clean, clean, mutant, ENDPOINTS, {"POST /orders"}) == (["post"], [])
+    # A failing prerequisite is not counted against non-prerequisite drafts.
+    assert draft_metrics({"p": "patch"}, clean, set(), [])["false_positives"] == 0
     metrics = draft_metrics(
         {"a": "post", "b": "patch", "c": "get"},
         clean,
@@ -63,11 +65,21 @@ def test_matrix_off_target_and_added_hits():
         "repeats": 2,
         "reference": 0,
         "reference_repeats": 1,
-        "added": True,
-        "added_hits": 1,
+        # Detected only by a task not aimed at it: listed as off-target, never credited.
+        "targeted": False,
+        "added": False,
+        "added_hits": 0,
         "off_target": ["t"],
         "indirect": 0,
     }
+    aimed = [dict(s, targets=["other"]) for s in samples]
+    row = matrix(["other"], aimed, [base], "model", [])["other"]
+    assert (row["targeted"], row["added"], row["added_hits"], row["off_target"]) == (
+        True,
+        True,
+        1,
+        [],
+    )
 
 
 def test_coverage_quality_and_added_detection():
@@ -96,6 +108,13 @@ def test_coverage_quality_and_added_detection():
             "a": {"seed": False, "hits": 2, "added_hits": 2, "repeats": 3},
             "b": {"seed": True, "hits": 3, "added_hits": 1, "repeats": 3},
             "c": {"seed": False, "hits": 1, "repeats": 3},
+            "untargeted": {
+                "seed": False,
+                "hits": 0,
+                "added_hits": 0,
+                "repeats": 3,
+                "targeted": False,
+            },
             "stale": {"seed": False, "hits": 3, "repeats": 3},
         },
         "stale_bugs": ["stale"],
@@ -112,7 +131,7 @@ def test_indirect_only_detections_are_counted_apart():
         return {
             "task": "t",
             "repeat": repeat,
-            "targets": [],
+            "targets": ["bug"],
             "detections": {"bug": direct},
             "indirect": {"bug": indirect},
         }
@@ -121,7 +140,7 @@ def test_indirect_only_detections_are_counted_apart():
     row = matrix(["bug"], samples, baselines, "model")["bug"]
     # Repeat 2 has a direct detection, so only repeat 1 counts as indirect-only.
     assert (row["seed"], row["hits"], row["indirect"], row["added_hits"]) == (False, 1, 1, 1)
-    assert (row["added"], row["off_target"]) == (True, ["t"])
+    assert (row["added"], row["off_target"]) == (True, [])
     only_indirect = matrix(["bug"], [samples[0]], baselines, "model")["bug"]
     assert (only_indirect["hits"], only_indirect["added"], only_indirect["off_target"]) == (
         0,

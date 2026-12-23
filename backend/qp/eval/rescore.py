@@ -10,7 +10,7 @@ from qp.agent.drafts import DraftSet
 from qp.config import Settings
 from qp.db.session import make_engine
 from qp.engine.models import CaseSpec
-from qp.eval.catalog import catalog_at, changed_bugs, load_catalog
+from qp.eval.catalog import Bug, catalog_at, changed_bugs, definitions_of, load_catalog
 from qp.eval.executions import LEGACY_CATALOG, RunRecord, catalog_hash, recover
 from qp.eval.facts import execution_facts
 from qp.eval.metrics import matrix
@@ -126,7 +126,11 @@ def stale_switches(manifest, fingerprint, allow):
     recorded = manifest.get("catalog", LEGACY_CATALOG)
     if recorded == fingerprint:
         return []
-    old = catalog_at(manifest["git_sha"], recorded)
+    if "catalog_definitions" in manifest:
+        # Kept by runs and rescores since the switch-by-switch comparison was added.
+        old = {name: Bug.model_validate(d) for name, d in manifest["catalog_definitions"].items()}
+    else:
+        old = catalog_at(manifest["git_sha"], recorded)
     stale = changed_bugs(old, load_catalog(), manifest["bugs"])
     if stale and not allow:
         raise ValueError(
@@ -163,7 +167,11 @@ async def rescore(source, out, tasks, factory=None, stale_bugs=False):
     manifest["stale_bugs"] = sorted({*manifest.get("stale_bugs", []), *stale})
     # Notes only explain switches; show the current wording.
     catalog = load_catalog()
-    manifest["notes"] = {b: catalog[b].note for b in manifest["bugs"] if catalog[b].note}
+    # Definitions the reused detections stay valid under, for the next rescore.
+    manifest["catalog_definitions"] = definitions_of(catalog)
+    manifest["notes"] = {
+        b: catalog[b].note for b in manifest["bugs"] if b in catalog and catalog[b].note
+    }
     edited = set(manifest["stale_references"])
     checked = samples if manifest["model"] == "reference" else references
     checked = [row for row in checked if row["task"] not in edited]
