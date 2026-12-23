@@ -1,4 +1,4 @@
-"""Authentication and ownership switches: one row per switch, checked against every config."""
+"""Access and persistence switches: one row per switch, checked against every config."""
 
 import itertools
 from dataclasses import dataclass
@@ -115,6 +115,48 @@ async def delete_order_as_owner(client, w):
     return (await client.delete(w.order, headers=w.owner)).status_code
 
 
+async def login_with(client, w, password):
+    credentials = w.credentials | {"password": password}
+    return (await client.post("/auth/login", json=credentials)).status_code
+
+
+async def change_password(client, w):
+    body = {"password": "changed-password"}
+    status = (await client.patch(w.account, json=body, headers=w.owner)).status_code
+    old = await login_with(client, w, w.credentials["password"])
+    return status, old, await login_with(client, w, body["password"])
+
+
+async def list_after_cancel(client, w):
+    body = {"status": "cancelled"}
+    status = (await client.patch(w.order, json=body, headers=w.owner)).status_code
+    data = (await client.get("/orders", headers=w.owner)).json()["data"]
+    own = [item for item in data["items"] if item["account_id"] == w.owner_id]
+    return status, data["total"] == len(data["items"]), len(own)
+
+
+async def patch_out_of_range(client, w):
+    status = (await client.patch(w.order, json={"quantity": 100}, headers=w.owner)).status_code
+    return status, await owner_quantity(client, w)
+
+
+async def register_quoted_nickname(client, w):
+    body = {
+        "email": f"quoted-{next(_serial)}@example.org",
+        "password": "password",
+        "nickname": "O'Neil",
+    }
+    response = await client.post("/accounts", json=body)
+    return response.status_code, (response.json().get("data") or {}).get("nickname")
+
+
+async def delete_account_without_token(client, w):
+    invalid = {"Authorization": "Bearer invalid"}
+    rejected = (await client.delete(w.account, headers=invalid)).status_code
+    missing = (await client.delete(w.account)).status_code
+    return rejected, missing, await login_owner(client, w)
+
+
 # name, owner deleted beforehand, action, result with every other config, result when on.
 ACCESS_ROWS = [
     ("login_deleted", True, login_owner, 401, 200),
@@ -137,12 +179,23 @@ ACCESS_ROWS = [
     ("auth_bypass_patch", False, patch_order_without_token, (401, 401, 1), (200, 401, 9)),
     ("delete_others_order", False, delete_order_as_other, (404, 200), (204, 404)),
     ("deleted_token_delete_order", True, delete_order_as_owner, 401, 204),
+    ("password_not_saved", False, change_password, (200, 401, 200), (200, 200, 401)),
+    ("list_hides_cancelled", False, list_after_cancel, (200, True, 1), (200, True, 0)),
+    ("rejected_patch_saved", False, patch_out_of_range, (422, 1), (422, 100)),
+    ("sqli_nickname", False, register_quoted_nickname, (201, "O'Neil"), (500, None)),
+    (
+        "auth_bypass_delete_account",
+        False,
+        delete_account_without_token,
+        (401, 401, 200),
+        (401, 204, 401),
+    ),
 ]
 
 
 @pytest.fixture
 def cheap_hashing(app):
-    # Each row builds 31 worlds; full-cost PBKDF2 would dominate the run.
+    # Each row builds a world per switch; full-cost PBKDF2 would dominate the run.
     # monkeypatch cannot restore Starlette's State attributes, so restore by hand.
     iterations = app.state.pbkdf2_iterations
     app.state.pbkdf2_iterations = 1
@@ -161,3 +214,27 @@ async def test_access_isolation(client, app, cheap_hashing, name, deleted, actio
         app.state.bugs = {enabled} if enabled else set()
         result = await action(client, world)
         assert result == (mutated if enabled == name else normal), enabled
+
+
+@pytest.mark.parametrize("quantity,saved", [(0, 0), (-5, -5), (100, 100), (2**64, 1), ("5", 1)])
+async def test_rejected_patch_answers_like_a_real_rejection(
+    client, app, cheap_hashing, quantity, saved
+):
+    app.state.bugs = set()
+    world = await build(client, False)
+    body = {"quantity": quantity, "status": "cancelled"}
+    requests = [(world.order, world.owner), (world.order, world.other), (world.order, {})]
+    requests.append(("/orders/999999", world.owner))
+
+    async def answers():
+        got = [await client.patch(path, json=body, headers=h) for path, h in requests]
+        return [(r.status_code, r.json()) for r in got]
+
+    expected = await answers()
+    assert [status for status, _ in expected] == [422, 422, 401, 422]
+    app.state.bugs = {"rejected_patch_saved"}
+    # Only the stored quantity gives the fault away.
+    assert await answers() == expected
+    app.state.bugs = set()
+    order = (await client.get(world.order, headers=world.owner)).json()["data"]
+    assert (order["quantity"], order["status"]) == (saved, "created")

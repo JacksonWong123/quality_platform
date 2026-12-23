@@ -47,6 +47,13 @@ BUGS = {
     "auth_bypass_patch": BugInfo(("PATCH /orders/{id}",), "不带 token 也能修改（不检查订单归属）"),
     "delete_others_order": BugInfo(("DELETE /orders/{id}",), "能删除他人的订单"),
     "deleted_token_delete_order": BugInfo(("DELETE /orders/{id}",), "旧 token 仍能删单"),
+    "password_not_saved": BugInfo(("PATCH /accounts/{id}",), "修改密码返回 200，但密码没有更新"),
+    "list_hides_cancelled": BugInfo(("GET /orders",), "列表不返回已取消的订单"),
+    "rejected_patch_saved": BugInfo(
+        ("PATCH /orders/{id}",), "quantity 越界返回 422，但越界的值已写库"
+    ),
+    "sqli_nickname": BugInfo(("POST /accounts",), "注册时 nickname 含单引号返回 500"),
+    "auth_bypass_delete_account": BugInfo(("DELETE /accounts/{id}",), "不带 token 也能删除账号"),
 }
 KNOWN_BUGS = frozenset(BUGS)
 _active = ContextVar("active_bugs", default=frozenset())

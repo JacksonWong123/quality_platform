@@ -48,7 +48,9 @@ MySQL 在空数据卷上首次启动时创建 `shop`、`shop_test`、`qp`、`qp_
 
 `docker compose down` 会停止服务并保留数据。需要从零初始化时，`docker compose down -v` 会删除该 Compose 项目的数据卷，包括上述五个库里的全部数据。再次启动后，SUT 会在 lifespan 中创建账号、token 和订单表。
 
-## 阶段 3A 开关
+## 评测用的开关
+
+前 30 个来自阶段 3A，最后 5 个供 3B 的留出任务使用。
 
 `GET /healthz` 的 `known` 列出可用开关及接口，`bugs` 列出当前激活的开关。
 
@@ -84,6 +86,11 @@ MySQL 在空数据卷上首次启动时创建 `shop`、`shop_test`、`qp`、`qp_
 | `auth_bypass_patch` | PATCH /orders/{id} | 不带 token 也能修改任意订单；无效 token 仍返回 401 |
 | `delete_others_order` | DELETE /orders/{id} | 能删除他人的订单 |
 | `deleted_token_delete_order` | DELETE /orders/{id} | 旧 token 仍能删单 |
+| `password_not_saved` | PATCH /accounts/{id} | 修改密码返回 200，但密码没有更新：旧密码仍能登录，新密码不能 |
+| `list_hides_cancelled` | GET /orders | 列表不返回已取消的订单，total 也不计入 |
+| `rejected_patch_saved` | PATCH /orders/{id} | 本人订单的 quantity 整数越界时返回 422，响应与正常拒绝相同，但越界的值已写库，同一请求里的其他字段不写 |
+| `sqli_nickname` | POST /accounts | 注册时 nickname 含单引号返回 500 |
+| `auth_bypass_delete_account` | DELETE /accounts/{id} | 不带 token 也能删除任意账号；无效 token 仍返回 401 |
 
 软删除保留 token 记录，旧 token 由鉴权时的 `deleted_at` 检查拒绝；`deleted_token_*` 只在对应接口跳过这一检查。
 

@@ -36,3 +36,9 @@
 - delete other's orders
 - delete an order from soft-deleted accounts
 - delete a cancelled order
+## API, for the holdout tasks (phase 3B)
+- change the password: answered with 200 but not saved
+- list orders after cancelling one: the cancelled order is missing
+- update quantity out of range: rejected with 422 but saved
+- register with a single quote in nickname
+- delete an account without a token

@@ -8,6 +8,8 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    TypeAdapter,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -151,6 +153,13 @@ class OrderPatch(PatchBody):
     def update_quantity(cls, value, handler):
         if bug_active("update_qty_unchecked") and type(value) is int and value <= 0:
             return value
+        if (
+            bug_active("rejected_patch_saved")
+            and type(value) is int
+            and not 1 <= value <= 99
+            and abs(value) < 2**31  # beyond the column's range the write itself would fail
+        ):
+            return value
         return handler(value)
 
     @field_validator("status", mode="wrap")
@@ -164,3 +173,14 @@ class OrderPatch(PatchBody):
             if isinstance(value, str):
                 return value
         return handler(value)
+
+
+def rejected_quantity(body: OrderPatch) -> list[dict]:
+    """The errors a request normally gets for a quantity rejected_patch_saved let through."""
+    if not bug_active("rejected_patch_saved") or "quantity" not in body.model_fields_set:
+        return []
+    try:
+        TypeAdapter(Quantity).validate_python(body.quantity)
+    except ValidationError as exc:
+        return [e | {"loc": ("body", "quantity")} for e in exc.errors(include_url=False)]
+    return []

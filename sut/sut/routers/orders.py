@@ -1,13 +1,22 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Request
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy import select
 
 from sut.bugs import bug_active, bug_enabled, check_quantity
 from sut.db import Session
 from sut.errors import TOKEN_ERRORS, ApiError
 from sut.models import Account, Order
-from sut.schemas import DataResponse, ErrorResponse, OrderCreate, OrderList, OrderPatch, OrderView
+from sut.schemas import (
+    DataResponse,
+    ErrorResponse,
+    OrderCreate,
+    OrderList,
+    OrderPatch,
+    OrderView,
+    rejected_quantity,
+)
 from sut.security import CurrentAccount, account_for
 
 router = APIRouter(tags=["order"], responses=TOKEN_ERRORS)
@@ -51,6 +60,8 @@ async def list_orders(account: CurrentAccount, session: Session):
             select(Order).where(Order.account_id == account.id).order_by(Order.id)
         )
     ).all()
+    if bug_active("list_hides_cancelled"):
+        items = [order for order in items if order.status != "cancelled"]
     if bug_active("list_leak"):
         leaked = await session.scalars(
             select(Order).where(Order.account_id != account.id).order_by(Order.id.desc()).limit(2)
@@ -78,6 +89,13 @@ async def update_order(
     ],
     session: Session,
 ):
+    if errors := rejected_quantity(body):
+        # Only the switch rejected_patch_saved lets such a value get here.
+        order = await session.get(Order, id)
+        if order is not None and account is not None and order.account_id == account.id:
+            order.quantity = body.quantity
+            await session.commit()
+        raise RequestValidationError(errors)
     order = await find_order(session, id, account, "patch_others_order")
     if "quantity" in body.model_fields_set:
         check_quantity(request, body.quantity)

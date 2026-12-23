@@ -32,6 +32,8 @@ ACCOUNT_ERRORS = {
 async def register(body: AccountCreate, request: Request, session: Session):
     if bug_enabled(request, "sqli_email") and "'" in body.email:
         raise ApiError(500, "internal_error", "Registration failed")
+    if bug_enabled(request, "sqli_nickname") and "'" in (body.nickname or ""):
+        raise ApiError(500, "internal_error", "Registration failed")
     if bug_enabled(request, "dup_email"):
         previous = await session.scalar(
             select(Account).where(Account.email == body.email, Account.deleted_at.is_(None))
@@ -63,11 +65,14 @@ async def register(body: AccountCreate, request: Request, session: Session):
     return {"data": account}
 
 
-async def target_account(session: Session, id: int, account: Account, others: str) -> Account:
-    """The account named in the path: the caller, or anyone while the switch others is on."""
-    if id == account.id:
+async def target_account(
+    session: Session, id: int, account: Account | None, others: str
+) -> Account:
+    """The account named in the path: the caller, or anyone for an anonymous caller or while
+    the switch others is on."""
+    if account is not None and id == account.id:
         return account
-    if bug_active(others):
+    if account is None or bug_active(others):
         target = await session.scalar(
             select(Account).where(Account.id == id, Account.deleted_at.is_(None)).with_for_update()
         )
@@ -88,7 +93,7 @@ async def update_account(
     account = await target_account(session, id, caller, "patch_other_account")
     if "nickname" in body.model_fields_set:
         account.nickname = body.nickname
-    if "password" in body.model_fields_set:
+    if "password" in body.model_fields_set and not bug_active("password_not_saved"):
         account.password_hash = await hash_password(
             body.password, request.app.state.pbkdf2_iterations
         )
@@ -99,7 +104,10 @@ async def update_account(
 @router.delete("/accounts/{id}", responses=ACCOUNT_ERRORS, status_code=204)
 async def delete_account(
     id: int,
-    caller: Annotated[Account, account_for("deleted_token_delete_account")],
+    caller: Annotated[
+        Account | None,
+        account_for("deleted_token_delete_account", anonymous="auth_bypass_delete_account"),
+    ],
     session: Session,
 ):
     """Soft-delete the account and revoke all of its tokens. Existing orders are retained."""
