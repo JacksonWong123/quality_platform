@@ -41,10 +41,10 @@ async def register(body: AccountCreate, request: Request, session: Session):
         if previous is not None and await verify_password(body.password, previous.password_hash):
             return {"data": previous}
     if bug_enabled(request, "reregister_deleted_email"):
+        # No FOR UPDATE: on an email nobody deleted it locks the gap, and parallel sign-ups
+        # deadlock into a 500 that would pass for a detection.
         previous = await session.scalar(
-            select(Account)
-            .where(Account.email == body.email, Account.deleted_at.is_not(None))
-            .with_for_update()
+            select(Account).where(Account.email == body.email, Account.deleted_at.is_not(None))
         )
         if previous is not None:
             previous.email = f"deleted:{previous.id}"
