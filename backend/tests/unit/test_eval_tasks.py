@@ -59,6 +59,7 @@ def test_covered_status_range():
     [
         {"$request_body": ""},
         {"$created_body": 3},
+        {"$stored": 3},
         {"$owned_total": 1},
         {"$typo": True},
         {"$owned_total": True, "x": 1},

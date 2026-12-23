@@ -117,7 +117,13 @@ def test_duplicate_requires_same_write_history():
 
 
 @pytest.mark.parametrize(
-    "op,arg", [("$request_body", "quantity"), ("$created_body", "quantity"), ("$owned_total", True)]
+    "op,arg",
+    [
+        ("$request_body", "quantity"),
+        ("$created_body", "quantity"),
+        ("$stored", "quantity"),
+        ("$owned_total", True),
+    ],
 )
 def test_dynamic_expected_value(op, arg):
     from qp.eval.facts import Fact
@@ -146,7 +152,7 @@ def test_dynamic_expected_value(op, arg):
     )
     fact = Fact("GET", "/orders", None, {})
     assert verdict(point, draft, fact) == "unknown"
-    fact.body = fact.created_body = {"quantity": 2}
+    fact.body = fact.created_body = fact.stored = {"quantity": 2}
     fact.owned_total = 2
     assert verdict(point, draft, fact) == "hit"
     draft.case.assertions[1].expected = 1
@@ -426,3 +432,14 @@ def test_a_hit_needs_the_request_to_reach_the_scenario(kind, asserted, actual, o
     ran = fact("POST", "/orders", status=actual)
     ran.observed = observed
     assert verdict(point, draft, ran) == expected
+
+
+@pytest.mark.parametrize(
+    "credential,expected", [("former", True), ("other", False), ("initial", False), (None, None)]
+)
+def test_credential_precondition(credential, expected):
+    from qp.eval.match import request_matches
+    from qp.eval.tasks import RequestPattern
+
+    pattern = RequestPattern(method="POST", path="/auth/login", credential="former")
+    assert request_matches(pattern, fact("POST", "/auth/login", credential=credential)) is expected

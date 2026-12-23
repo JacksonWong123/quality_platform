@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from qp.agent.drafts import same_input
 from qp.engine.models import CaseSpec
 
-REQUEST_EXTRAS = ("auth", "owner", "email_state", "resource_state", "order_status")
+REQUEST_EXTRAS = ("auth", "owner", "email_state", "resource_state", "order_status", "credential")
 OUTCOME_TEXT = {
     "wrong": "预期错误",
     "insufficient": "断言不足",

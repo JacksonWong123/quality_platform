@@ -27,6 +27,11 @@ class Fact:
     # State of the addressed resource before this request: exists, deleted or missing.
     resource_state: str | None = None
     order_status: str | None = None
+    # What the last successful create or update of the addressed resource answered.
+    stored: dict | None = None
+    # A login's password against those of its account: initial (the registered one, never
+    # changed), current (set by the last change), former (replaced by a change) or other.
+    credential: str | None = None
     # The draft's assertions as the engine rendered them for this request, when known.
     assertions: list | None = field(default=None, repr=False)
 
@@ -60,6 +65,8 @@ class History:
         self.removed_orders = set()
         self.order_status = {}
         self.creations = {}
+        self.stored = {}
+        self.passwords = {}
         self.emails = {}
         self.previous = []
 
@@ -106,6 +113,9 @@ class History:
                     state = "deleted"
                 else:
                     state = "duplicate" if original == email else "case_variant"
+        credential = None
+        if (case.method, case.path) == ("POST", "/auth/login") and isinstance(email, str):
+            credential = self.credential(email, body.get("password"))
         fact = Fact(
             case.method,
             case.path,
@@ -125,6 +135,8 @@ class History:
             response_status=response["status"],
             resource_state=lifecycle,
             order_status=status,
+            stored=self.stored.get((case.path, resource)),
+            credential=credential,
         )
         self.previous.append(fact)
         payload = response.get("body")
@@ -138,6 +150,10 @@ class History:
                 and isinstance(body, dict)
             ):
                 self.creations[case.path + "/{id}", str(data["id"])] = body
+                self.stored[case.path + "/{id}", str(data["id"])] = data
+            elif case.method == "PATCH" and response["status"] == 200:
+                previous = self.stored.get((case.path, resource)) or {}
+                self.stored[case.path, resource] = {**previous, **data}
             if (
                 op == ("POST", "/auth/login", 200)
                 and "access_token" in data
@@ -148,11 +164,15 @@ class History:
             elif op == ("POST", "/accounts", 201) and "id" in data and isinstance(email, str):
                 self.accounts.add(str(data["id"]))
                 self.emails[email.lower()] = (email, str(data["id"]))
+                self.passwords[str(data["id"])] = [body.get("password")]
             elif op == ("POST", "/orders", 201) and {"id", "account_id"} <= data.keys():
                 self.orders[str(data["id"])] = str(data["account_id"])
                 self.order_status[str(data["id"])] = data.get("status")
             elif op == ("PATCH", "/orders/{id}", 200) and resource in self.orders:
                 self.order_status[resource] = data.get("status", self.order_status.get(resource))
+        if op == ("PATCH", "/accounts/{id}", 200) and isinstance(body, dict) and "password" in body:
+            if resource in self.passwords:
+                self.passwords[resource].append(body["password"])
         if op == ("DELETE", "/accounts/{id}", 204):
             self.deleted.add(resource)
         elif op == ("DELETE", "/orders/{id}", 204):
@@ -161,6 +181,15 @@ class History:
             self.removed_orders.add(resource)
         fact.assertions = assertions
         return fact
+
+    def credential(self, email, password):
+        """How a login's password relates to the ones its account has had, oldest first."""
+        known = self.passwords.get(self.emails.get(email.lower(), (None, None))[1])
+        if not known:
+            return None
+        if password == known[-1]:
+            return "current" if len(known) > 1 else "initial"
+        return "former" if password in known else "other"
 
     def resource(self, path, resource):
         """Return the state, owner and order status of a resource as known from earlier requests."""
@@ -225,6 +254,7 @@ def reference_facts(seed, drafts):
                     (v for k, v in request["headers"].items() if k.lower() == "authorization"), ""
                 )
                 data = {
+                    **request["body"],
                     "id": position,
                     "account_id": history.tokens.get(header.removeprefix("Bearer ")),
                     "status": "created",

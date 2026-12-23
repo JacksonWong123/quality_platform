@@ -8,7 +8,7 @@ way, update PINNED to the new fingerprint.
 
 from qp.eval.results import SCORER_VERSION, scorer_fingerprint
 
-PINNED = "3981a74cb1c33d238211538e7aeeb9ab06e48f6c7b2972907f3f1384d5f1c65e"
+PINNED = "bc4d66cf07aa31cf0a00f8bb7ce982c724aa0a54461d6d34e51e775ca3fad488"
 
 
 def test_scoring_code_matches_the_pinned_fingerprint():

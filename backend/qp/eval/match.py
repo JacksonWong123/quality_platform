@@ -2,6 +2,9 @@ from qp.agent.drafts import same_input
 from qp.eval.facts import Fact
 from qp.eval.tasks import matches_value
 
+# Expected values read from the facts: operator -> the fact holding the fields.
+SOURCES = {"$request_body": "body", "$created_body": "created_body", "$stored": "stored"}
+
 
 def request_matches(pattern, fact):
     if (pattern.method, pattern.path) != (fact.method, fact.path):
@@ -11,7 +14,7 @@ def request_matches(pattern, fact):
     if pattern.query and not matches_value(pattern.query, fact.query):
         return False
     unknown = False
-    for name in ("auth", "owner", "email_state", "resource_state", "order_status"):
+    for name in ("auth", "owner", "email_state", "resource_state", "order_status", "credential"):
         expected = getattr(pattern, name)
         actual = getattr(fact, name)
         if expected is not None:
@@ -84,11 +87,11 @@ def verdict(point, draft, fact=None):
             if fact is None or fact.owned_total is None:
                 return "unknown"
             value = fact.owned_total
-        elif isinstance(value, dict) and ("$request_body" in value or "$created_body" in value):
+        elif isinstance(value, dict) and (source := SOURCES.get(next(iter(value), None))):
             if fact is None:
                 return "unknown"
-            op, key = next(iter(value.items()))
-            body = fact.body if op == "$request_body" else fact.created_body
+            key = next(iter(value.values()))
+            body = getattr(fact, source)
             if not isinstance(body, dict) or key not in body:
                 return "unknown"
             value = body[key]

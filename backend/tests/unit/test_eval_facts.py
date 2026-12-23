@@ -146,3 +146,92 @@ def test_a_skipped_case_keeps_the_request_the_engine_rendered():
     assert fact.query == {"q": "aa"}
     assert fact.body == {"remark": "aaa"} and not fact.observed
     assert History().observe(case, None, None).body == {"remark": "{{text:3}}"}
+
+
+def account_history():
+    history = History()
+
+    def observe(method, path, body, status, data=None, token=None, resource=None):
+        case = CaseSpec(
+            title="case",
+            method=method,
+            path=path,
+            path_params={"id": 1} if "{id}" in path else {},
+        )
+        request = {
+            "url": "http://sut" + path.replace("{id}", str(resource)),
+            "headers": {"Authorization": "Bearer " + token} if token else {},
+            "body": body,
+        }
+        return history.observe(case, request, {"status": status, "body": {"data": data}})
+
+    def login(email, password, status=200, account=1):
+        body = {"email": email, "password": password}
+        data = {"account_id": account, "access_token": f"t{account}"} if status == 200 else None
+        return observe("POST", "/auth/login", body, status, data).credential
+
+    return observe, login
+
+
+def test_credential_follows_successful_password_changes():
+    observe, login = account_history()
+    for account, email in ((1, "a@x.org"), (2, "b@x.org")):
+        body = {"email": email, "password": "original"}
+        observe("POST", "/accounts", body, 201, {"id": account, "email": email})
+    assert login("a@x.org", "original") == "initial"
+    assert login("A@x.org", "wrong", 401) == "other"
+    # A rejected change leaves the password as it was.
+    observe("PATCH", "/accounts/{id}", {"password": "short"}, 422, token="t1", resource=1)
+    assert login("a@x.org", "original") == "initial"
+    assert login("a@x.org", "short", 401) == "other"
+    observe("PATCH", "/accounts/{id}", {"nickname": "n"}, 200, {"id": 1}, "t1", 1)
+    assert login("a@x.org", "original") == "initial"
+    observe("PATCH", "/accounts/{id}", {"password": "changed1"}, 200, {"id": 1}, "t1", 1)
+    assert login("a@x.org", "changed1") == "current"
+    assert login("a@x.org", "original", 401) == "former"
+    assert login("a@x.org", "never", 401) == "other"
+    # The other account never changed its password.
+    assert login("b@x.org", "original", account=2) == "initial"
+    observe("PATCH", "/accounts/{id}", {"password": "original"}, 200, {"id": 1}, "t1", 1)
+    assert login("a@x.org", "original") == "current"
+    assert login("a@x.org", "changed1", 401) == "former"
+    assert login("unknown@x.org", "original", 401) is None
+    assert observe("GET", "/orders", None, 401).credential is None
+
+
+def test_stored_is_the_last_successful_view_of_the_resource():
+    observe, _ = account_history()
+    created = {"id": 4, "account_id": 1, "quantity": 1, "status": "created"}
+    observe("POST", "/orders", {"quantity": 1}, 201, created, "t1")
+    assert observe("GET", "/orders/{id}", None, 200, created, "t1", 4).stored["quantity"] == 1
+    observe("PATCH", "/orders/{id}", {"quantity": 5}, 200, created | {"quantity": 5}, "t1", 4)
+    observe("PATCH", "/orders/{id}", {"quantity": 100}, 422, None, "t1", 4)
+    fact = observe("GET", "/orders/{id}", None, 200, created, "t1", 4)
+    assert (fact.stored["quantity"], fact.created_body) == (5, {"quantity": 1})
+    assert observe("GET", "/orders/{id}", None, 404, None, "t1", 9).stored is None
+
+
+def test_offline_orders_keep_the_requested_fields():
+    from qp.eval.facts import reference_facts
+    from qp.eval.tasks import ROOT, EvalTask
+
+    task = EvalTask(
+        id="t",
+        module="order",
+        seed=ROOT / "evals/seeds/order-lite.yaml",
+        instruction="i",
+        points=[
+            {
+                "id": "p",
+                "kind": "documented",
+                "request": {"method": "GET", "path": "/orders/{id}"},
+                "basis": "b",
+                "expect": {"status": 200},
+            }
+        ],
+        reference=[{}],
+    )
+    seed = task.seed_cases()
+    facts = reference_facts(seed, [])
+    read = next(c for c in seed if c.method == "GET")
+    assert facts[str(read.id)].stored["quantity"] == 1

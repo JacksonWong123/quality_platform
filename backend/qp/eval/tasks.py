@@ -124,6 +124,8 @@ class RequestPattern(Model):
     # State of the addressed resource before the request.
     resource_state: Literal["exists", "deleted", "missing"] | None = None
     order_status: Literal["created", "cancelled"] | None = None
+    # Login only: the password against those the account has had.
+    credential: Literal["initial", "current", "former", "other"] | None = None
     different_actor: bool = False
     after: "RequestPattern | None" = None
     # Only inside `after`: the predecessor's response status (default: any 2xx).
@@ -167,7 +169,7 @@ class Expect(Model):
             if len(spec) == 1:
                 op, arg = next(iter(spec.items()))
                 if (
-                    op in {"$request_body", "$created_body", "$after_body"}
+                    op in {"$request_body", "$created_body", "$stored", "$after_body"}
                     and isinstance(arg, str)
                     and arg.strip()
                 ):
