@@ -78,21 +78,9 @@ class History:
             if request is not None:
                 fact.body = request.get("body", fact.body)
                 fact.query = request.get("query", fact.query)
+                fact.auth = self.authenticate(request["headers"])[0]
             return fact
-        headers = {k.lower(): v for k, v in request["headers"].items()}
-        auth_header = headers.get("authorization")
-        scheme, credential = bearer(auth_header)
-        account = None
-        if not auth_header:
-            auth = "none"
-        elif scheme.lower() != "bearer" or len(credential.split()) != 1:
-            # The SUT answers missing_token unless exactly one token follows "Bearer".
-            auth = "malformed"
-        else:
-            account = self.tokens.get(credential)
-            auth = "invalid"
-            if account is not None:
-                auth = "deleted" if account in self.deleted else "valid"
+        auth, account = self.authenticate(request["headers"])
         resource = urlsplit(request["url"]).path.rsplit("/", 1)[-1] if "{id}" in case.path else None
         lifecycle, owner_id, status = self.resource(case.path, resource)
         owner = None
@@ -181,6 +169,22 @@ class History:
             self.removed_orders.add(resource)
         fact.assertions = assertions
         return fact
+
+    def authenticate(self, headers):
+        """(auth state, account) of a request's headers; None when its token was not rendered."""
+        header = next((v for k, v in headers.items() if k.lower() == "authorization"), None)
+        if not header:
+            return "none", None
+        if "{{" in header:
+            return None, None
+        scheme, credential = bearer(header)
+        if scheme.lower() != "bearer" or len(credential.split()) != 1:
+            # The SUT answers missing_token unless exactly one token follows "Bearer".
+            return "malformed", None
+        account = self.tokens.get(credential)
+        if account is None:
+            return "invalid", None
+        return "deleted" if account in self.deleted else "valid", account
 
     def credential(self, email, password):
         """How a login's password relates to the ones its account has had, oldest first."""

@@ -148,8 +148,8 @@ def test_a_skipped_case_keeps_the_request_the_engine_rendered():
     assert History().observe(case, None, None).body == {"remark": "{{text:3}}"}
 
 
-def account_history():
-    history = History()
+def account_history(history=None):
+    history = history or History()
 
     def observe(method, path, body, status, data=None, token=None, resource=None):
         case = CaseSpec(
@@ -235,3 +235,28 @@ def test_offline_orders_keep_the_requested_fields():
     facts = reference_facts(seed, [])
     read = next(c for c in seed if c.method == "GET")
     assert facts[str(read.id)].stored["quantity"] == 1
+
+
+def test_a_skipped_request_keeps_the_auth_its_header_shows():
+    from qp.eval.match import request_matches
+    from qp.eval.tasks import RequestPattern
+
+    history = History()
+    observe, login = account_history(history)
+    observe("POST", "/accounts", {"email": "a@x.org", "password": "original"}, 201, {"id": 1})
+    login("a@x.org", "original")
+
+    def skipped(headers):
+        case = CaseSpec(
+            title="skip", method="PATCH", path="/orders/{id}", path_params={"id": "{{missing}}"}
+        )
+        request = {"url": "http://sut/orders/{{missing}}", "headers": headers, "body": {}}
+        return history.observe(case, request, None)
+
+    assert skipped({"Authorization": "Bearer t1"}).auth == "valid"
+    assert skipped({"Authorization": "Bearer nonsense"}).auth == "invalid"
+    assert skipped({}).auth == "none"
+    # The token itself is what is missing: nothing can be said about it.
+    assert skipped({"Authorization": "Bearer {{token}}"}).auth is None
+    pattern = RequestPattern(method="PATCH", path="/orders/{id}", auth="none")
+    assert request_matches(pattern, skipped({"Authorization": "Bearer t1"})) is False
