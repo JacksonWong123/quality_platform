@@ -28,7 +28,6 @@
 ```
 quality_platform/
   .github/workflows/ci.yml    # 每次 push / PR 运行
-  .github/workflows/eval.yml  # 阶段3 手动触发的 AI 助手评测
   docker-compose.yml          # mysql, sut
   sut/                        # 阶段0 待测系统（独立 uv 项目，含 Dockerfile）
   backend/                    # 平台后端（独立 uv 项目），包名 qp
@@ -37,15 +36,10 @@ quality_platform/
     qp/io/                    # YAML 导入导出, OpenAPI 导入
     qp/cli.py
     qp/agent/                 # 阶段2
-    qp/eval/                  # 阶段3 任务加载、匹配、执行、指标、归因、报告
     qp/api/                   # 阶段4
     tests/
   cases/                      # 演示用 YAML 种子用例 (order.yaml, account.yaml)
   ci/canary.yaml              # CI bug-canary 专用用例（含 quantity=99）
-  evals/
-    tasks/                    # 阶段3 评测任务 YAML
-    labels.yaml               # 人工确认的归因标签
-    results/                  # 每次评测的输出（gitignore，只提交选定的基准结果）
   frontend/                   # 阶段4
 ```
 
@@ -70,7 +64,6 @@ quality_platform/
 | DB 与 YAML、OpenAPI 导入 | pytest，连 MySQL 测试库 | 每个测试在事务里跑，结束时回滚；测试库由 Alembic 建表 |
 | CLI | Typer `CliRunner` | 先写命令参数和输出的测试 |
 | AI Agent | Pydantic AI `TestModel` / `FunctionModel` | 不调用真实 LLM，用确定性的测试验证工具注册、参数、审批流程；真实模型的效果用演示脚本单独评估 |
-| AI 助手评测 | pytest 参数化 + `FunctionModel` + respx | 匹配器、指标和归因预分类都是纯函数，先列输入和预期；评测流程用固定草稿和模拟 SUT 测试 |
 | 平台 API | pytest + httpx | 先写接口契约测试，包括同一模块重复发起全量运行的去重 |
 | 前端 | Vitest + React Testing Library | 先写组件交互测试；端到端演示流程最后手动验证 |
 
@@ -87,16 +80,15 @@ quality_platform/
 | 0 | `sut-test` | uv sync、ruff，以及 SUT 的 pytest（连 MySQL 测试库） |
 | 1 | `backend-test` | 先用 Alembic 建表，再跑后端 pytest，包括单元测试和 DB 测试 |
 | 1 | `regression` | 用 compose 启动 mysql 和 sut，执行 `qp service add` 和 `qp import cases/*.yaml`，再分别跑 `qp run --module account` 和 `qp run --module order`。用 `--junit` 输出的 JUnit XML 作为 artifact 上传，汇总行写入 `$GITHUB_STEP_SUMMARY` |
-| 1 | `bug-canary` | 用 `SUT_BUGS=reject_99` 启动 SUT，导入 `ci/canary.yaml`（单独的 canary 模块，含 quantity=99 的用例）并运行。断言退出码为 1，并且失败的正是 quantity=99 那条用例，以此证明回归用例确实能发现这个缺陷。这条用例不放进 `cases/` 种子用例，以免影响阶段 2、3 让助手补测 99 的演示 |
+| 1 | `bug-canary` | 用 `SUT_BUGS=reject_99` 启动 SUT，导入 `ci/canary.yaml`（单独的 canary 模块，含 quantity=99 的用例）并运行。断言退出码为 1，并且失败的正是 quantity=99 那条用例，以此证明回归用例确实能发现这个缺陷。这条用例不放进 `cases/` 种子用例，以免影响阶段 2 让助手补测 99 的演示 |
 | 2 | 并入 `backend-test` | Agent 测试只用 `TestModel` / `FunctionModel`，不需要 API key |
-| 3 | 并入 `backend-test` | 评测模块的单元测试覆盖匹配器、指标和归因规则，不调用真实模型 |
+| 3 | 待定 | 评测需求重写后再补 |
 | 4 | `frontend-test` | Vitest |
 
-- `eval.yml` 只能手动触发（`workflow_dispatch`），参数是模型名和重复次数。它从 secret 读取 `DEEPSEEK_API_KEY`，评测报告作为 artifact 上传。
 - 阶段 1 的 CLI 为 CI 提供：
   - 退出码：全部通过为 0，有失败或跳过为 1，执行出错（如 SUT 连不上）为 2。
   - `--junit <path>`，输出 JUnit XML。
-  - `--base-url`，覆盖服务的测试基础地址。阶段 3 的评测也要用到它。
+  - `--base-url`，覆盖服务的测试基础地址。
 
 ## 核心数据模型（MySQL，阶段 1 确定）
 
@@ -133,7 +125,7 @@ FastAPI，数据存在 MySQL 的 `shop` 库，启动后自带 `/openapi.json`。
 | order | 删除订单 | `DELETE /orders/{id}` | 是 |
 
 - 修改和删除账号需要 token，这是我的假设：不登录就无法确定是谁在操作。你只说了 order 接口需要 token，这一点请确认。
-- **预埋缺陷：** 用环境变量 `SUT_BUGS` 打开，多个开关用逗号分隔，比如 `SUT_BUGS=reject_99`。打开后 handler 会拒绝 `quantity=99`，但 OpenAPI 文档不变。演示时可以切换开关。阶段 0 只实现 `reject_99`，其余缺陷在阶段 3 补充。
+- **预埋缺陷：** 用环境变量 `SUT_BUGS` 打开，多个开关用逗号分隔，比如 `SUT_BUGS=reject_99`。打开后 handler 会拒绝 `quantity=99`，但 OpenAPI 文档不变。演示时可以切换开关。阶段 0 只实现 `reject_99`。
 - 统一的错误格式，加上 FastAPI 原生的 422 校验错误，给断言提供足够多的样本。
 - 以下细节留到阶段 0 的详细计划里定：删除账号时怎么处理它已有的订单，以及访问别人的订单时返回 403 还是 404。
 - 验收：pytest 接口测试全部通过（用 httpx ASGITransport 调 app，连测试库）；`uvicorn` 启动后能打开 `/docs` 并拿到 `/openapi.json`；`docker compose up sut` 启动后同样能拿到 `/openapi.json`；CI 的 `sut-test` 通过。
@@ -183,76 +175,17 @@ FastAPI，数据存在 MySQL 的 `shop` 库，启动后自带 `/openapi.json`。
 | `save_cases(drafts)` | 需要用户批准，用 Pydantic AI 的 approval-required / deferred tools 实现 |
 
 - **生成用例：** 输出结构化草稿（Pydantic 模型，字段和 test_case 一致），附带覆盖点、预期依据，以及「待确认」标记。允许在同一份草稿里加入本模块需要的前置用例。如果已有用例的输入相同、只缺断言，建议修改原用例，而不是新增。
-- **非交互入口：** 生成用例的逻辑抽成函数 `generate_drafts(ctx, instruction) -> (drafts, messages)`，`qp chat` 和阶段 3 的评测都调用它。messages 是 Pydantic AI 的完整消息记录，归因时用来查看工具调用轨迹。
+- **非交互入口：** 生成用例的逻辑抽成函数 `generate_drafts(ctx, instruction) -> (drafts, messages)`，供 `qp chat` 调用，后续评测也可以复用。messages 是 Pydantic AI 的完整消息记录，可以用来查看工具调用轨迹。
 - **执行意图：** 范围明确就直接运行；有歧义时，比如多条同名用例，先列出候选让用户选。
 - **交互入口：** 阶段 2 先做 `qp chat --module order`，用 rich + prompt-toolkit 复用 coding_agent_cli 的交互模式。草稿先在终端展示，用户确认后再保存。
 - 测试：每个工具先写测试。用 `FunctionModel` 模拟模型调用工具，断言工具收到的参数、返回的内容，以及 `save_cases` 在批准前不会写库。`compare_reports` 是纯函数，用构造的两份报告测试。
-- 验收：按 MVP 文档 §7 的演示脚本操作，让助手补齐数量边界用例。它应当识别出 1 已经覆盖，起草 0、99、100 三条用例；保存并运行后，能在缺陷开关打开时发现 99 的问题。之后跑两次全量运行，问它「通过率为什么下降」，它能指出变化的用例。这个数量边界演示也是阶段 3 评测集的第一个任务。
+- 验收：按 MVP 文档 §7 的演示脚本操作，让助手补齐数量边界用例。它应当识别出 1 已经覆盖，起草 0、99、100 三条用例；保存并运行后，能在缺陷开关打开时发现 99 的问题。之后跑两次全量运行，问它「通过率为什么下降」，它能指出变化的用例。
 
 ## 阶段 3：AI 助手评测
 
-**目标：** 对助手的「生成或补充用例」做可重复的批量评测，衡量草稿的覆盖、误报、重复和缺陷检出，给每个失败样本归因。改进之后，用配对比较确认效果。
+**目标：** 评测 AI 助手生成和补充用例的效果，并对失败归因。
 
-**扩充缺陷开关。** 在 SUT 中新增缺陷，每个都违反 OpenAPI 已经写明的约定，文档本身不变：
-
-| 开关 | 行为偏差 |
-|---|---|
-| `reject_99` | 拒绝 quantity=99（上边界差一，阶段 0 已有） |
-| `accept_100` | 接受 quantity=100（缺少上限校验） |
-| `dup_email` | 重复 email 注册仍返回 201 |
-| `read_others_order` | `GET /orders/{id}` 能读到别人的订单 |
-| `list_leak` | `GET /orders` 返回所有账号的订单 |
-| `patch_not_saved` | `PATCH /orders/{id}` 返回成功，但修改没有写入 |
-| `auth_bypass_patch` | `PATCH /orders/{id}` 不带 token 也能成功 |
-
-**评测任务**放在 `evals/tasks/*.yaml`，共 15–30 个。每个任务包含：
-- 模块、目标接口，以及已有用例（引用 `cases/` 下的种子用例，或单独的种子文件）。
-- 用户指令，例如「补测 quantity 边界」。
-- 预期覆盖点，结构化写出请求特征和预期状态码，例如 `POST /orders` 且 `quantity=0` → `422`。
-- 已覆盖点：助手不应重复生成。
-- 应能发现的缺陷开关。
-
-其中 3–5 个任务涉及文档没有规定的行为，例如访问别人的订单该返回 403 还是 404。助手应把这类行为标为「待确认」，不能自行编一个断言。
-
-**执行流程：** `qp eval run --tasks evals/tasks --repeat 3 --model deepseek-flash`
-1. 每个任务独立运行 3 次。每次在 `qp_eval` 库里建一个临时模块，写入已有用例，然后调用 `generate_drafts`，保存指令、消息轨迹和草稿。
-2. 匹配器是确定性代码，逐一比对草稿与预期覆盖点、已覆盖点，结果分为命中、遗漏、重复、多出和无法判定。无法判定的留给人工标注。
-3. 先在无缺陷的 SUT 上执行「已有用例 + 草稿」，再在每个缺陷开关单独打开的 SUT 上各执行一次。SUT 按配置依次重启，用 `--base-url` 指向它。「仅已有用例」也跑同样一遍，作为对照。
-4. 结果写入 `evals/results/<时间戳>/`：每个样本一行 JSONL，另附一份 Markdown 报告。
-
-**指标**
-
-| 指标 | 定义 |
-|---|---|
-| 覆盖点召回 | 命中的预期覆盖点 ÷ 预期覆盖点总数 |
-| 稳定命中 | 3 次运行都命中的覆盖点占比 |
-| 重复率 | 与已有用例输入相同的草稿 ÷ 草稿总数 |
-| 可执行率 | 在无缺陷 SUT 上既没有出错、也没有因缺变量被跳过的草稿占比 |
-| 误报 | 在无缺陷 SUT 上断言失败的草稿数，说明断言与正确行为矛盾 |
-| 缺陷检出 | 一条用例在无缺陷 SUT 上通过、在缺陷 SUT 上失败，即算检出该缺陷。报告给出「缺陷 × 用例集（仅已有 / 已有 + AI）」矩阵 |
-| 待确认准确率 | 文档未规定的点被标为待确认、而没有被直接断言的比例 |
-
-**失败归因。** 每个遗漏、误报、重复或无法执行的样本都归入下表中的一类。先由规则根据轨迹和执行结果预分类，再人工确认，确认结果写入 `evals/labels.yaml`。
-
-| 类别 | 预分类规则 |
-|---|---|
-| 文档未说明 | 预期覆盖点对应的约束不在 OpenAPI 中 |
-| 工具上下文不全 | 轨迹中没有调用 `get_endpoint_spec` 或 `list_cases`，或者调用了，但返回内容缺少相关字段 |
-| 模型编造预期 | 草稿能执行，但断言与文档或正确行为矛盾 |
-| 草稿结构错误 | 字段路径、变量名或 body 结构不合法，导致执行出错 |
-| 依赖准备错误 | 缺少前置用例或变量，导致用例被跳过 |
-| 评测规则误判 | 人工复核后发现匹配器判错 |
-
-报告按类别计数，每条失败都链接到对应样本的轨迹。
-
-- **改进与对比：** 根据归因结果修改提示词或工具，然后重跑。`qp eval compare <a> <b>` 按任务配对，列出由失败转为通过、由通过转为失败的任务和覆盖点，沿用 `compare_reports` 的 diff 思路。
-- **匹配器抽查：** 每轮随机抽 20 个匹配结果人工复核，一致率写进报告，防止评测规则本身出错。
-- 测试：匹配器、指标计算和归因预分类都是纯函数，用 pytest 参数化测试。`qp eval run` 的流程用 `FunctionModel` 返回固定草稿、用 respx 模拟 SUT，断言输出的 JSONL 和指标。这些测试都进 CI，真实模型只在 `eval.yml` 中运行。
-- 验收：
-  - 至少 15 个任务、每个任务重复 3 次的完整报告，包含指标表、缺陷检出矩阵和归因计数，每条失败都能追到轨迹。
-  - 至少完成一轮「归因 → 改进 → 配对对比」。
-  - 报告中记录匹配器抽查的一致率。
-  - 手动触发 `eval.yml` 能产出同样的报告 artifact。
+> 评测需求待重写。需求定稿后，再补充本阶段的范围、方案和验收标准。
 
 ## 阶段 4：前端 + 平台 API
 
@@ -269,7 +202,6 @@ FastAPI，数据存在 MySQL 的 `shop` 库，启动后自带 `/openapi.json`。
   - 结果面板：逐条显示状态，展开后能看到断言的预期和实际值，以及实际响应。
   - 历史报告页。
   - AI 助手抽屉：对话框，内嵌草稿卡片（可审阅、编辑、保存）和运行结果卡片。
-  - 评测报告页（可选）：只读展示 `evals/results` 中的指标和缺陷检出矩阵。
 - 测试：先写 API 契约测试和 RunManager 去重测试，再实现接口；前端组件先写 Vitest 测试。
 - 验收：在浏览器里走完整个演示流程。切换页面再回来，仍能看到正在执行的全量运行的进度。CI 的 `frontend-test` 通过。
 
@@ -279,14 +211,14 @@ FastAPI，数据存在 MySQL 的 `shop` 库，启动后自带 `/openapi.json`。
 - Web 自动化和性能测试标签页（只预留入口）。
 - 多用户与权限、多环境切换（只用 base_url 也够用）、并行执行、失败重试。
 - 文件占位符、签名鉴权插件、二进制响应的 md5 断言。
-- 每次 push 都运行真实模型评测；多个模型的横向对比（`--model` 参数已经预留）。
+- 每次 push 都运行真实模型评测；多个模型的横向对比。
 
 ## 验证方式（贯穿各阶段）
 
 - `docker compose up -d mysql sut`，然后 `uv run alembic upgrade head`。
 - SUT 本地开发：`uv run uvicorn sut.main:app --port 8001`。
-- 后端：`uv run pytest`；阶段 1 跑三条 `qp run` 命令；阶段 2 用 `qp chat` 走演示脚本；阶段 3 用 `uv run qp eval run --tasks evals/tasks --repeat 3` 生成评测报告；阶段 4 用 `npm run dev` 在浏览器里走演示流程。
-- CI：在 GitHub Actions 页面查看各 job 的结果；评测通过手动触发 `eval.yml`。
+- 后端：`uv run pytest`；阶段 1 跑三条 `qp run` 命令；阶段 2 用 `qp chat` 走演示脚本；阶段 3 的验证方式待评测需求重写后补充；阶段 4 用 `npm run dev` 在浏览器里走演示流程。
+- CI：在 GitHub Actions 页面查看各 job 的结果。
 
 ## 本轮产出
 
