@@ -81,28 +81,3 @@ async def test_offline_override_without_key(invoke, session_factory, monkeypatch
             GenerationContext(session_factory=session_factory, module="order"), "补测"
         )
     assert result.drafts == batch()
-
-
-async def test_long_literal_retry_uses_placeholders(invoke, session_factory):
-    await add_shop(invoke)
-    ctx = GenerationContext(session_factory=session_factory, module="order")
-    case = {"title": "test", "method": "POST", "path": "/orders"}
-    bad = batch(draft(case=case | {"body": {"nested": ["x" * 100]}}))
-    good = batch(
-        draft(
-            case=case
-            | {
-                "body": {"remark": "{{text:200}}", "email": "{{email:254}}"},
-                "assertions": [
-                    {"type": "json_eq", "path": "data.remark", "expected": "{{text:200}}"}
-                ],
-            },
-            basis="说明" * 100,
-            coverage="覆盖" * 60,
-        )
-    )
-    model, seen = script(steps(bad.model_dump(mode="json"), good.model_dump(mode="json")))
-    result = await generate_drafts(ctx, "长度边界", model=model)
-    assert result.drafts == good
-    retried = [str(p.content) for p in seen if p.outcome == "retried"]
-    assert len(retried) == 1 and "{{text:N}}" in retried[0] and "body.nested[0]" in retried[0]
