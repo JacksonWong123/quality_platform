@@ -5,13 +5,7 @@ from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.usage import UsageLimits
 
 from qp.agent.deps import AssistantDeps, DraftResult, GenerationContext, scoped_module
-from qp.agent.drafts import (
-    DraftSet,
-    endpoint_pairs,
-    long_literal_errors,
-    module_rows,
-    validate_drafts,
-)
+from qp.agent.drafts import DraftSet, endpoint_pairs, module_rows, validate_drafts
 from qp.agent.model import run_model
 from qp.agent.prompts import GENERATOR
 from qp.agent.tools import READ_TOOLS
@@ -60,7 +54,6 @@ async def check_output(ctx: RunContext[GeneratorDeps], output: DraftSet) -> Draf
         cases = await module_rows(session, module.id)
         endpoints = await endpoint_pairs(session, module.service_id)
     errors, warnings = validate_drafts(output, [r.spec() for r in cases], endpoints)
-    errors.extend(long_literal_errors(output))
     for name in ("list_cases", "get_endpoint_spec"):
         if name not in read:
             errors.append(f"请先调用 {name} 核实依据")
