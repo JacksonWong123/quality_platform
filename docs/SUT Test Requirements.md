@@ -1,95 +1,422 @@
 # SUT Test Requirements
-## APIs
-### account
-- POST /accounts
-  - register successfully with valid parameters
-  - email is required
-    - No `email` field in the request body
-  - The email address should have local part, `@` and the domain.
-    - The `email` with no local part
-    - The `email` with no `@`
-    - The `email` with no domain
-  - the domain should follow the valid format.
-    - The `email` like `example@ab`
-  - The email couldn't be a duplicated one, which has been registered already
-    - Register with `duplicate@example.com` successfully first. Then try to register with the same email address
-  - The length of the email address should be no more than 254 characters
-    - The length is 254 characters
-    - The length is 255 characters
-  - password is required
-    - No `password` field in the request body
-  - The length of the password should be between 8 and 64 characters
-    - 7 characters
-    - 8 characters
-    - 10 characters
-    - 64 characters
-    - 65 characters
-  - The request only accept email, password and nickname.
-    - Requst with an additional field called `phone`
-  - The response should not contain password.
-  - nickname should be a string or null
-    - empty string
-    - null
-    - 1 character
-    - 32 characters
-    - 33 characters
-    - int
-- PATCH /accounts/{id}
-  - id is required
-  - id should be a valid one
-    - The id of an active account
-    - The id belongs to no active account
-    - The id of a deleted account
-  - The request body is required
-    - Request with no request body
-    - Request with only password in the body
-    - Request with only nickname in the body
-  - nickname should be a string or null
-    - empty string
-    - null
-    - 1 character
-    - 32 characters
-    - 33 characters
-    - int
-  - The length of the password should be between 8 and 64 characters
-    - 7 characters
-    - 8 characters
-    - 10 characters
-    - 64 characters
-    - 65 characters
-  - The request body only accept password and nickname.
-    - Requst with an additional field called `phone`
-  - Users can only update their own account info.
-    - Update the account id with other user's valid access token
-  - The request should have valid access token
-    - token is invalid
-    - token is revoked(the related account is deleted)
-- DELETE /accounts/{id}
-  - id is required
-  - id should be a valid one
-    - The id of an active account
-    - The id belongs to no active account
-    - The id of a deleted account
-  - Users can only delete their own account.
-    - Delete the account id with other user's valid access token
-  - The request should have valid access token
-    - token is invalid
-    - token is revoked(the related account is deleted)
-- POST /auth/login
-### order
-- GET /orders
-- POST /orders
-- GET /order/{id}
-- PATCH /order/{id}
-- DELETE /order/{id}
-## Scenarios
-### Can login successfully after a successful registration
-### If it failed to register, the account can't be used to login.
-### Can login successfully after changing the password successfully
-### If it failed to change the password, the original one should be valid.
 ## Business Invariant
 ### Users can only modify the info of their own accounts
+### The email address is case insensitive. User@example.com and user@example.com are regarded as the same email address
 ### An account can only be soft-deleted. And the email address of a deleted account couldn't be registered again.
 ### A deleted account can't login or view/modify/create/delete anything in the system
 ### Users can only list/see/modify/delete their own orders
-### If an order is deleted, it is hard-deleted.
+### If an order is deleted, it is hard-deleted. It will be removed from the database.
+### A created order can be cancelled or hard-deleted
+### A cancelled order can be re-created or hard-deleted
+## Test Requirements
+### APIs
+- account
+  - POST /accounts
+    - register successfully with valid parameters
+    - email is required
+      - No `email` field in the request body
+    - The email address should have local part, `@` and the domain.
+      - The `email` with no local part
+      - The `email` with no `@`
+      - The `email` with no domain
+      - Empty string
+    - the domain should follow the valid format.
+      - The `email` like `example@ab`
+    - The email couldn't be a duplicated one, which has been registered already
+      - Register with `duplicate@example.com` successfully first. Then try to register with the same email address
+      - Register with `duplicate@example.com` successfully first. Then try to register with `Duplicate@example.com`.
+    - The deleted account can't be registered again
+    - The length of the email address should be no more than 254 characters
+      - The length is 254 characters
+      - The length is 255 characters
+    - email should be a string
+      - int
+    - password is required
+      - No `password` field in the request body
+    - The length of the password should be between 8 and 64 characters
+      - 7 characters
+      - 8 characters
+      - 10 characters
+      - 64 characters
+      - 65 characters
+      - Empty string
+    - password should be a string
+      - int
+    - The request only accept email, password and nickname.
+      - Requst with an additional field called `phone`
+    - Request with no nickname field in the body
+    - The response should not contain password.
+    - nickname should be a string or null
+      - empty string
+      - null
+      - 1 character
+      - 32 characters
+      - 33 characters
+      - int
+    - The request body is required
+  - PATCH /accounts/{id}
+    - Update an account successfully with valid params
+    - id is required
+    - id should be a valid one
+      - The id of an active account
+      - The id belongs to no active account
+      - The id of a deleted account
+      - The id is not integer
+    - The request body is required
+      - Request with no request body
+      - Request with only password in the body
+      - Request with only nickname in the body
+    - The length of the password should be between 8 and 64 characters
+      - 7 characters
+      - 8 characters
+      - 10 characters
+      - 64 characters
+      - 65 characters
+      - Empty string
+      - int
+    - nickname should be a string or null
+      - empty string
+      - null
+      - 1 character
+      - 32 characters
+      - 33 characters
+      - int
+    - The request body only accept password and nickname.
+      - Requst with an additional field called `phone`
+    - Users can only update their own account info.
+      - Update the account id with other user's valid access token
+    - The request should have valid access token
+      - token is invalid
+      - token is revoked(the related account is deleted)
+      - no access token in the request header
+  - DELETE /accounts/{id}
+    - Delete an account successfully with valid params
+    - id is required
+    - No request body is required
+    - id should be a valid one
+      - The id of an active account
+      - The id belongs to no active account
+      - The id of a deleted account
+    - Users can only delete their own account.
+      - Delete the account id with other user's valid access token
+    - The request should have valid access token
+      - token is invalid
+      - token is revoked(the related account is deleted)
+      - no access token in the request header
+  - POST /auth/login
+    - Login successfully with valid params
+      - valid access_token and account_id in the response body
+    - Login with upper case in the email address
+    - Invalid email or password should be blocked
+      - email which is not registered
+      - Incorrect password
+    - email is required
+      - No `email` field in the request body
+    - The email address should have local part, `@` and the domain.
+      - The `email` with no local part
+      - The `email` with no `@`
+      - The `email` with no domain
+      - Empty string
+    - the domain should follow the valid format.
+      - The `email` like `example@ab`
+    - The length of the email address should be no more than 254 characters
+      - The length is 254 characters
+      - The length is 255 characters
+    - password is required
+      - No `password` field in the request body
+    - The length of the password should be between 8 and 64 characters
+      - 7 characters
+      - 8 characters
+      - 10 characters
+      - 64 characters
+      - 65 characters
+      - Empty string
+      - int
+    - The request only accept email and password.
+      - Requst with an additional field called `nickname`
+- order
+  - GET /orders
+    - List orders successfully with valid params
+    - The request should have valid access token
+      - token is invalid
+      - token is revoked(the related account is deleted)
+      - no access token in the request header
+    - All the orders in the response should belong to the current account
+      - The account_id of the orders should be the ones of the current account.
+    - The `total` field should represent the numbers of the orders.
+      - 0 order
+      - 1 order
+      - 10 orders
+  - POST /orders
+    - Create an order successfully with valid params
+      - The values of `product`, `quantity` and `remark` fields in the response should be the same as the the ones in the request body. The status should be `created`.
+    - The request should have valid access token
+      - token is invalid
+      - token is revoked(the related account is deleted)
+      - no access token in the request header
+    - The length of `product` string should be between 1 and 64
+      - int
+      - empty string
+      - 1 character
+      - 64 characters
+      - 65 characters
+    - The `product` field is required.
+      - No `product` field
+    - The length of `quantity` integer should be between 1 and 99
+      - 0
+      - 1
+      - 99
+      - 100
+      - string "10"
+    - The `quantity` field is required.
+      - No `quantity` field.
+    - The remark field should be null or string with length no more than 200 characters
+      - null
+      - empty string
+      - 200 characters
+      - 201 characters
+      - int
+    - The request body only accept product, quantity and remark.
+      - Requst with an additional field called `price`
+      - Request with no remark field
+    - The request body is required
+      - Request with no body
+    - The created order should belong to the account with that valid access token
+      - The account_id of the order should be the one of the current account.
+  - GET /order/{id}
+    - Get an order with valid params
+    - Users can only get the info of their own orders.
+      - For a valid request, the account_id of the order should be the one of the current account.
+      - Get an order with other user's valid access token
+    - id should be a valid one
+      - The id of a deleted order
+      - id is not integer
+    - id is required
+    - The request should have valid access token
+      - token is invalid
+      - token is revoked(the related account is deleted)
+      - no access token in the request header
+    - No request body is needed
+      - Request with body {"status": "created"}
+  - PATCH /order/{id}
+    - Update an order with valid params
+      - The values of `quantity`, `remark` and `status` fields in the response should be the same as the the ones in the request body.
+    - id should be a valid one
+      - The id of a deleted order
+      - id is not integer
+    - id is required
+    - Users can only update the info of their own orders.
+      - For a valid request, the account_id of the order should be the one of the current account.
+      - Update other's order with valid access token
+    - The request should have valid access token
+      - token is invalid
+      - token is revoked(the related account is deleted)
+      - no access token in the request header
+    - The value of quantity should be between 1 and 99
+      - 0
+      - 1
+      - 99
+      - 100
+    - The quantity should be an integer
+      - "10"
+    - The `remark` field should be string or null
+      - null
+      - int
+    - The length of `remark` field should be no more than 200 characters
+      - empty string
+      - 1 character
+      - 200 character
+      - 201 characters
+    - The `status` field only accept string "cancelled" or "created"
+      - int 0
+      - "deleted"
+    - A "created" order can be cancelled
+      - Change status from "created" to "cancelled"
+      - Change status from "created" to "created"(no status change)
+    - A "cancelled" order can be re-created
+      - Change status from "cancelled" to "created"
+      - Change status from "cancelled" to "cancelled"(no status change)
+    - The request body only accept quantity, remark and status.
+      - Requst with an additional field called `product`
+      - Request with no remark field
+      - Request with no quantity field
+      - Request with no status field
+    - The request body is required
+      - No request body
+  - DELETE /order/{id}
+    - Delete an order successfully with valid params
+    - id should be a valid one
+      - The id of a deleted order
+      - id is not integer
+    - id is required
+    - Users should only delete their own orders
+      - Delete other's order with valid access token
+    - The request should have valid access token
+      - token is invalid
+      - token is revoked(the related account is deleted)
+      - no access token in the request header
+    - No request body is required
+    - Delete an order with status "created"
+    - Delete an order with status "cancelled"
+### Scenarios
+- Can login successfully after a successful registration
+- If it fails to register, the account can't be used to login.
+- Can login successfully after changing the password successfully
+- If it fails to change the password, the original one should be valid.
+- If an account is deleted successfully, it can't login again.
+- If it fails to delete an account, it should be able to login.
+- If it creates an order successfully, the order should be available in the GET /orders and GET /orders/{id} APIs.
+- If it fails to create an order, the order should be unavailable in the GET /orders and GET /orders/{id} APIs.
+- If it updates an order successfully, the new order info should be available in the GET /orders and GET /orders/{id} APIs.
+- If it fails to update an order, the order info should remain the same in the GET /orders and GET /orders/{id} APIs.
+- If it deletes an order successfully, the order should be unavailable in the GET /orders and GET /orders/{id} APIs.
+- If it fails to delete an order, the order should be available in the GET /orders and GET /orders/{id} APIs.
+- If account A tries to modify the account info of account B, it should fail and the info keeps the same.
+- If account A tries to modify an order for account B, it should fail and the order of account B should keep the same
+- If account A tries to delete an order for account B. It should fail and the order list of account B should keep the same
+## Bug Switch
+### account
+- POST /accounts
+  - email is not required
+  - It accepts invalid email address
+  - It accepts empty string email address
+  - It accepts email addres with 255 characters
+  - Duplicated email address is allowed
+  - The email address is case sensitive
+  - Deleted account can be register again
+  - password is not required
+  - It accepts empty string password
+  - No length check for password
+  - It accepts `int` for email address
+  - It accepts `int` for password
+  - It accept fields other than email, password and nickname in the request body
+  - It accepts no request body
+  - It fails to login after creating an account successfully
+  - It can login successfully after failing to create an account
+  - It returns password in the response body
+  - It accepts `int` for the nickname field
+  - No length check for `nickname`
+- PATCH /accounts/{id}
+  - id is not required
+  - It acceps string id
+  - It accepts id of another account
+  - It accepts id and access token of a deleted account
+  - access token is not required
+  - It accepts invalid access token
+  - It accepts no request body
+  - It accepts empty string password
+  - No length check for password
+  - It accepts `int` for password
+  - It accept fields other than password and nickname in the request body
+  - It accepts `int` for the nickname field
+  - No length check for `nickname`
+  - It fails to login with the new password after updating it successfully
+  - It can login successfully with the new password after failing to change the password
+  - It returns id from another account in the response
+- DELETE /accounts/{id}
+  - id is not required
+  - It acceps string id
+  - It accepts id of another account
+  - It accepts id and access token of a deleted account
+  - access token is not required
+  - It accepts invalid access token
+  - It can login successfully after deleting the account successfully
+  - It can't login after it fails to delete the account
+- POST /auth/login
+  - The email address is case sensitive
+  - It accepts email that is not registered
+  - It accepts deleted accounts
+  - It accepts incorrect password
+  - email is not required
+  - password is not required
+  - It accepts no request body
+  - It accepts fields other than email and password
+  - It accepts invalid email address
+  - It accepts empty string email address
+  - It accepts email addres with 255 characters
+  - It accepts empty string password
+  - No length check for password
+  - It accepts `int` for email address
+  - It accepts `int` for password
+### order
+- GET /orders
+  - It accepts no access token in the header
+  - It accepts invalid access token
+  - It accepts access token from a deleted account
+  - It returns orders of another account in the response
+  - The `total` number is not equal to the length of the order list
+- POST /orders
+  - It accepts no access token in the header
+  - It accepts invalid access token
+  - It accepts access token from a deleted account
+  - No length check for the `product` field
+  - It accepts int for `product`
+  - `product` is not required
+  - No length check for the `quantity` field
+  - It accepts `string` for `quantity`
+  - `quantity` is not required
+  - No length check for the `remark` field
+  - It accepts `int` for `remark`
+  - It accepts fields other than `product`, `quantity` and `remark`
+  - It accepts no request body
+  - The order is not found in `GET /orders` after it is created successfully
+  - The order can be found in `GET /orders` after failing to create it.
+  - The order is not found in `GET /order/{id}` after it is created successfully
+  - The order can be found in `GET /order/{id}` after failing to create it.
+- GET /order/{id}
+  - id is not required
+  - It acceps string id
+  - It accepts id of another account
+  - It accepts id and access token of a deleted account
+  - access token is not required
+  - It accepts invalid access token
+  - It returns the order from another account in the response
+  - It accepts a request body
+- PATCH /order/{id}
+  - id is not required
+  - It accepts string id
+  - It accepts id of another account
+  - It accepts id and access token of a deleted account
+  - access token is not required
+  - It accepts invalid access token
+  - It accepts no request body
+  - It returns the order from another account in the response
+  - No value check for `quantity`
+  - It accepts string for `quantity
+  - No length check from `remark`
+  - It accepts int for `remark`
+  - It accepts `int` for `status`
+  - It accepts `status` other than `created` and `cancelled`
+  - A `created` order can't be cancelled
+  - A `cancelled` order can't be created
+  - It returns error message when users change the status from `created` to `created`
+  - It returns error message when users change the status from `cancelled` to `cancelled`
+  - It accepts fields other than `quantity`, `remark` and `status`
+  - The order remains unchanged after it updates the info successfully
+  - The order is changed after it fails to update the info
+- DELETE /order/{id}
+  - id is not required
+  - It accepts sring id
+  - It accepts id of another account
+  - It accepts id and access token of a deleted account
+  - access token is not required
+  - It accepts invalid access token
+  - It accepts a request body
+  - Return error when it tries to delete a "cancelled" order
+  - The order is not found in GET /orders after it fails to delete it.
+  - The order is still available in GET /orders after it delete it successfully
+  - The order is not found in GET /orders/{id} after it fails to delete it.
+  - The order is still available in GET /orders/{id} after it delete it successfully
+## Test Tasks
+### account
+- Write test cases to cover all the requirements of account APIs, including the account related scenarios.
+  - 1. No seed case. No Business Invariant. Only OpenAPI docs.
+  - 2. Seed cases(1 successful case for each API) and OpenAPI docs. No Business Invariant.
+  - 3. No seed case. Only OpenAPI docs and Business Invariant.
+  - 4. Seed cases(1 successful case for each API), OpenAPI docs and Business Invariant.
+### order
+- Write test cases to cover all the requirements of account APIs, including the order related scenarios.
+  - 1. No seed case. No Business Invariant. Only OpenAPI docs.
+  - 2. Seed cases(1 successful case for each API) and OpenAPI docs. No Business Invariant.
+  - 3. No seed case. Only OpenAPI docs and Business Invariant.
+  - 4. Seed cases(1 successful case for each API), OpenAPI docs and Business Invariant.
